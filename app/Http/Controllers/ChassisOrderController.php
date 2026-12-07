@@ -207,14 +207,11 @@ class ChassisOrderController extends Controller
                         $orderItem = ChassisOrderItem::find($item['id']);
                         if ($orderItem && $orderItem->chassis_order_id == $order->id) {
                             $itemData = ['price' => $item['price']];
-                            // Chassis number and family can only be edited while the order is still pending.
-                            if ($canEditItemDetails) {
-                                if (isset($item['chassis_number']) && $item['chassis_number'] !== '') {
-                                    $itemData['chassis_number'] = $item['chassis_number'];
-                                }
-                                if (isset($item['family_name']) && $item['family_name'] !== '') {
-                                    $itemData['family_name'] = $item['family_name'];
-                                }
+                            if (isset($item['chassis_number']) && $item['chassis_number'] !== '') {
+                                $itemData['chassis_number'] = $item['chassis_number'];
+                            }
+                            if (isset($item['family_name']) && $item['family_name'] !== '') {
+                                $itemData['family_name'] = $item['family_name'];
                             }
                             $orderItem->update($itemData);
                         }

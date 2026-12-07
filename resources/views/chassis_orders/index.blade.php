@@ -834,7 +834,7 @@
                     <label class="form-label">{{ __('Notes') }}</label>
                     <textarea class="form-control" id="edit_notes" rows="2">${order.notes || ''}</textarea>
                 </div>
-                <h6>{{ __('Articles - Modifier les prix') }}</h6>
+                <h6>{{ __('Articles') }}</h6>
                 <table class="table table-bordered" id="editItemsTable">
                     <thead>
                         <tr>
@@ -850,9 +850,6 @@
             });
             if (!order.items.length) {
                 html += `<tr><td colspan="${canEditItemDetails ? 4 : 3}"><small class="text-muted">{{ __('Aucun article. Ajoutez une ligne ci-dessous.') }}</small></td></tr>`;
-            }
-            if (!canEditItemDetails) {
-                html += `<tr><td colspan="3"><small class="text-muted">{{ __('Le N° Châssis et la Famille ne sont modifiables que pour les commandes en attente.') }}</small></td></tr>`;
             }
             html += `</tbody></table>`;
             if (canEditItemDetails) {
@@ -880,12 +877,8 @@
 
     function buildEditItemRow(item, canEditItemDetails, isNew = false) {
         const itemId = isNew ? ('new-' + Date.now() + Math.floor(Math.random() * 1000)) : item.id;
-        const chassisCell = canEditItemDetails
-            ? `<input type="text" class="form-control edit-item-chassis" data-item-id="${itemId}" value="${item.chassis_number || ''}">`
-            : (item.chassis_number || '-');
-        const familyCell = canEditItemDetails
-            ? `<input type="text" class="form-control edit-item-family" data-item-id="${itemId}" value="${item.family_name || ''}">`
-            : (item.family_name || '-');
+        const chassisCell = `<input type="text" class="form-control edit-item-chassis" data-item-id="${itemId}" value="${item.chassis_number || ''}">`;
+        const familyCell = `<input type="text" class="form-control edit-item-family" data-item-id="${itemId}" value="${item.family_name || ''}">`;
         const actionCell = canEditItemDetails
             ? `<td><button type="button" class="btn btn-sm btn-outline-danger remove-edit-item-row"><i class="ti ti-trash"></i></button></td>`
             : '';
