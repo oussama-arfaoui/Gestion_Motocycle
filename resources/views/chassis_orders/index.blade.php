@@ -175,6 +175,30 @@
     /* ── Empty state ── */
     .empty-state { padding: 60px 20px; text-align: center; }
     .empty-state .empty-icon { font-size: 64px; color: #dee2e6; }
+
+    /* ── Compact header pagination ── */
+    .orders-pagination-toolbar .pagination {
+        margin-bottom: 0;
+        gap: 2px;
+    }
+    .orders-pagination-toolbar .page-link {
+        padding: 0.25rem 0.55rem;
+        font-size: 0.8rem;
+        line-height: 1.4;
+        border-radius: 6px !important;
+        color: #475569;
+        border-color: #cbd5e1;
+    }
+    .orders-pagination-toolbar .page-item.active .page-link {
+        background-color: #0d6efd;
+        border-color: #0d6efd;
+        color: #fff;
+        font-weight: 600;
+    }
+    .orders-pagination-toolbar .page-item.disabled .page-link {
+        color: #94a3b8;
+        background-color: #f8fafc;
+    }
 </style>
 @endpush
 @section('content')
@@ -307,6 +331,18 @@
                     <button class="btn btn-sm btn-outline-secondary" type="button" id="clearDateFilter">
                         <i class="ti ti-x"></i>
                     </button>
+                </div>
+                <div class="d-flex align-items-center gap-2 orders-pagination-toolbar" id="ordersPaginationToolbar">
+                    <select id="ordersPerPage" class="form-select form-select-sm" style="width: auto;" title="{{ __('Lignes par page') }}">
+                        <option value="15">15</option>
+                        <option value="25" selected>25</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                        <option value="all">{{ __('Tous') }}</option>
+                    </select>
+                    <nav aria-label="{{ __('Pagination des commandes') }}">
+                        <ul class="pagination pagination-sm mb-0" id="ordersPagination"></ul>
+                    </nav>
                 </div>
                 <button class="btn btn-sm btn-success" id="exportFilteredBtn" type="button">
                     <i class="ti ti-file-spreadsheet me-1"></i>{{ __('Exporter') }}
@@ -453,6 +489,12 @@
                 </tbody>
             </table>
         </div>
+    </div>
+    <div class="card-footer bg-white border-top py-2 px-4 d-flex justify-content-between align-items-center flex-wrap gap-2 orders-pagination-toolbar" id="ordersPaginationFooter">
+        <small class="text-muted" id="ordersPaginationInfo"></small>
+        <nav aria-label="{{ __('Pagination des commandes') }}">
+            <ul class="pagination pagination-sm mb-0" id="ordersPaginationBottom"></ul>
+        </nav>
     </div>
 </div>
 
@@ -644,6 +686,112 @@
         return { start, end };
     }
 
+    // ── Pagination state ──
+    let filteredOrderRows = [];
+    let currentPage = 1;
+    let perPage = 25;
+
+    function buildPaginationItems(page, totalPages) {
+        if (totalPages <= 1) return [];
+        const pages = [];
+        const add = (p) => pages.push(p);
+
+        add(1);
+        const start = Math.max(2, page - 1);
+        const end = Math.min(totalPages - 1, page + 1);
+        if (start > 2) add('...');
+        for (let i = start; i <= end; i++) add(i);
+        if (end < totalPages - 1) add('...');
+        if (totalPages > 1) add(totalPages);
+        return pages;
+    }
+
+    function renderPaginationControls(totalItems, totalPages, startIdx, endIdx) {
+        const infoEl = document.getElementById('ordersPaginationInfo');
+        const footerEl = document.getElementById('ordersPaginationFooter');
+        const containers = [
+            document.getElementById('ordersPagination'),
+            document.getElementById('ordersPaginationBottom')
+        ].filter(Boolean);
+
+        if (totalItems === 0) {
+            if (infoEl) infoEl.textContent = '0 {{ __("commande(s)") }}';
+            if (footerEl) footerEl.style.display = 'none';
+            containers.forEach(ul => { ul.innerHTML = ''; });
+            return;
+        }
+
+        if (footerEl) footerEl.style.display = 'flex';
+        if (infoEl) {
+            infoEl.textContent = `${startIdx + 1}–${Math.min(endIdx, totalItems)} / ${totalItems} {{ __("commande(s)") }}`;
+        }
+
+        if (totalPages <= 1) {
+            containers.forEach(ul => { ul.innerHTML = ''; });
+            return;
+        }
+
+        const items = buildPaginationItems(currentPage, totalPages);
+        let html = `
+            <li class="page-item ${currentPage <= 1 ? 'disabled' : ''}">
+                <a class="page-link" href="#" data-page="${currentPage - 1}" aria-label="Précédent">&laquo;</a>
+            </li>`;
+        items.forEach(item => {
+            if (item === '...') {
+                html += `<li class="page-item disabled"><span class="page-link">&hellip;</span></li>`;
+            } else {
+                html += `
+                    <li class="page-item ${item === currentPage ? 'active' : ''}">
+                        <a class="page-link" href="#" data-page="${item}">${item}</a>
+                    </li>`;
+            }
+        });
+        html += `
+            <li class="page-item ${currentPage >= totalPages ? 'disabled' : ''}">
+                <a class="page-link" href="#" data-page="${currentPage + 1}" aria-label="Suivant">&raquo;</a>
+            </li>`;
+
+        containers.forEach(ul => {
+            ul.innerHTML = html;
+            ul.querySelectorAll('a.page-link[data-page]').forEach(link => {
+                link.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    const target = parseInt(this.dataset.page, 10);
+                    if (!isNaN(target) && target >= 1 && target <= totalPages && target !== currentPage) {
+                        currentPage = target;
+                        renderPage();
+                    }
+                });
+            });
+        });
+    }
+
+    function renderPage() {
+        const allRows = document.querySelectorAll('#orders-table tbody tr.order-row');
+        allRows.forEach(row => { row.style.display = 'none'; });
+
+        const totalItems = filteredOrderRows.length;
+        const pageSize = perPage === 'all' ? Math.max(totalItems, 1) : perPage;
+        const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        if (currentPage < 1) currentPage = 1;
+
+        const startIdx = (currentPage - 1) * pageSize;
+        const endIdx = startIdx + pageSize;
+
+        filteredOrderRows.slice(startIdx, endIdx).forEach(row => {
+            row.style.display = '';
+        });
+
+        renderPaginationControls(totalItems, totalPages, startIdx, endIdx);
+    }
+
+    document.getElementById('ordersPerPage')?.addEventListener('change', function() {
+        perPage = this.value === 'all' ? 'all' : parseInt(this.value, 10);
+        currentPage = 1;
+        renderPage();
+    });
+
     // ── Apply all filters and update totals ──
     function applyFilters() {
         let search = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
@@ -655,6 +803,7 @@
 
         let visibleCount = 0;
         let visibleTotal = 0;
+        filteredOrderRows = [];
 
         document.querySelectorAll('#orders-table tbody tr.order-row').forEach(row => {
             let show = true;
@@ -680,12 +829,15 @@
                 }
             }
 
-            row.style.display = show ? '' : 'none';
             if (show) {
+                filteredOrderRows.push(row);
                 visibleCount++;
                 visibleTotal += parseFloat(row.dataset.total || 0);
             }
         });
+
+        currentPage = 1;
+        renderPage();
 
         document.getElementById('filteredCount').textContent = visibleCount;
         document.getElementById('filteredTotal').textContent = visibleTotal.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MAD';
@@ -724,7 +876,7 @@
 
     // Export visible rows
     document.getElementById('exportFilteredBtn')?.addEventListener('click', function() {
-        const rows = Array.from(document.querySelectorAll('#orders-table tbody tr.order-row')).filter(r => r.style.display !== 'none');
+        const rows = filteredOrderRows;
         if (!rows.length) return show_toastr('Info', '{{ __("Aucune ligne à exporter") }}', 'info');
 
         const headers = ['N° Commande','Client','CIN','Châssis','Produit','Couleur','Total TTC','Date','Statut'];
