@@ -318,6 +318,7 @@ Route::group(['middleware' => ['verified']], function () {
         Route::get('brands/export', [BrandController::class, 'exportStock'])->name('brands.export');
         Route::get('brands/import/template', [BrandController::class, 'downloadTemplate'])->name('brands.template');
         Route::post('brands/import', [BrandController::class, 'importStock'])->name('brands.import');
+        Route::post('brands/clear-stock', [BrandController::class, 'clearStock'])->name('brands.clear_stock');
 
             // 🔹 Brand CRUD routes
         Route::resource('brands', BrandController::class);
@@ -495,6 +496,7 @@ Route::group(['middleware' => ['verified']], function () {
     Route::delete('/planorder_delete/{id}', [PlanController::class, 'planorderdestroy'])->name('planorder.destroy');
 
     Route::post('{slug?}/store-edit-products/{theme?}', [StoreController::class, 'StoreEditProduct'])->name('store.storeeditproducts')->middleware(['auth']);
+    Route::post('{slug}/theme-auto-translate', [StoreController::class, 'autoTranslateTheme'])->name('store.theme.autotranslate')->middleware(['auth']);
     // Route::delete('{slug?}/{theme}/brand/{id}/delete/', [StoreController::class ,'brandfileDelete'])->name('brand.file.delete')->middleware(['auth']);
     Route::post('product-image-delete', [StoreController::class, 'image_delete'])->name('product.image.delete')->middleware(['auth', 'XSS']);
 
@@ -772,6 +774,10 @@ Route::middleware(['auth', 'XSS'])->group(function () {
     
     // Chassis Orders Routes
     Route::get('chassis-orders', [ChassisOrderController::class, 'index'])->name('chassis-orders.index');
+    Route::post('chassis-orders/import-verify-pin', [ChassisOrderController::class, 'verifyImportPin'])->name('chassis-orders.import.verify-pin');
+    Route::get('chassis-orders/import-template', [ChassisOrderController::class, 'downloadImportTemplate'])->name('chassis-orders.import.template');
+    Route::post('chassis-orders/import-preview', [ChassisOrderController::class, 'previewImport'])->name('chassis-orders.import.preview');
+    Route::post('chassis-orders/import-confirm', [ChassisOrderController::class, 'confirmImport'])->name('chassis-orders.import.confirm');
     Route::get('chassis-orders/{id}', [ChassisOrderController::class, 'show'])->name('chassis-orders.show');
     Route::put('chassis-orders/{id}', [ChassisOrderController::class, 'update'])->name('chassis-orders.update');
     Route::delete('chassis-orders/{id}', [ChassisOrderController::class, 'destroy'])->name('chassis-orders.destroy');

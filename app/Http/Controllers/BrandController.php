@@ -152,45 +152,147 @@ public function update(Request $request, $id)
         return redirect()->route('brands.index')->with('success', __('Brand deleted successfully.'));
     }
 
-    // Get brand statistics for dashboard
-    public function getBrandStats()
+    // Helper: extract 4-digit year string from a chassis record's date, or 'none'
+    private function extractChassisYear($chassis): string
     {
+        $d = trim((string) ($chassis->date ?? ''));
+        if ($d !== '' && preg_match('/(19|20)\d{2}/', $d, $m)) {
+            return $m[0];
+        }
+        return 'none';
+    }
+
+    // Get brand statistics for dashboard (supports optional ?year=2026|none|all + group-by-year breakdown)
+    public function getBrandStats(Request $request)
+    {
+        $yearFilter = trim((string) $request->query('year', 'all'));
+        if ($yearFilter === '') {
+            $yearFilter = 'all';
+        }
+        $isFiltered = ($yearFilter !== 'all');
+
         $brands = Brand::with(['categories.variants.chassisNumbers'])->get();
-        
+
+        // Build per-year breakdown across entire stock
+        $yearBuckets = [];
+        foreach ($brands as $brand) {
+            foreach ($brand->categories as $category) {
+                foreach ($category->variants as $variant) {
+                    foreach ($variant->chassisNumbers as $ch) {
+                        $yr = $this->extractChassisYear($ch);
+                        if (!isset($yearBuckets[$yr])) {
+                            $yearBuckets[$yr] = [
+                                'year'     => $yr,
+                                'stock'    => 0,
+                                'showroom' => 0,
+                                'depot'    => 0,
+                                'brands'   => [],
+                                'models'   => [],
+                                'families' => [],
+                            ];
+                        }
+                        $yearBuckets[$yr]['stock']++;
+                        if (strtoupper((string) ($ch->location ?? '')) === 'SHOW-ROOM') {
+                            $yearBuckets[$yr]['showroom']++;
+                        } else {
+                            $yearBuckets[$yr]['depot']++;
+                        }
+                        $yearBuckets[$yr]['brands'][$brand->id] = true;
+                        $yearBuckets[$yr]['models'][$category->id] = true;
+                        $yearBuckets[$yr]['families'][$variant->id] = true;
+                    }
+                }
+            }
+        }
+
+        // Sort years descending, placing 'none' (Sans date) last
+        uksort($yearBuckets, function ($a, $b) {
+            if ($a === 'none') return 1;
+            if ($b === 'none') return -1;
+            return strcmp($b, $a);
+        });
+
+        $byYear = [];
+        foreach ($yearBuckets as $bkt) {
+            $byYear[] = [
+                'year'     => $bkt['year'],
+                'stock'    => $bkt['stock'],
+                'showroom' => $bkt['showroom'],
+                'depot'    => $bkt['depot'],
+                'brands'   => count($bkt['brands']),
+                'models'   => count($bkt['models']),
+                'families' => count($bkt['families']),
+            ];
+        }
+
+        // Compute stats for the selected year (or all years)
+        $totalBrandsActive = 0;
         $totalModels = 0;
         $totalFamilies = 0;
         $totalStock = 0;
+        $totalShowroom = 0;
+        $totalDepot = 0;
         $brandStats = [];
-        
+
         foreach ($brands as $brand) {
-            $modelsCount = $brand->categories->count();
-            $familiesCount = $brand->categories->sum(function($category) {
-                return $category->variants->count();
-            });
-            $stockCount = $brand->categories->sum(function($category) {
-                return $category->variants->sum(function($variant) {
-                    return $variant->chassisNumbers->count();
-                });
-            });
-            
+            $modelsCount = 0;
+            $familiesCount = 0;
+            $stockCount = 0;
+
+            foreach ($brand->categories as $category) {
+                $catHasMatching = false;
+                foreach ($category->variants as $variant) {
+                    $matchingCh = $isFiltered
+                        ? $variant->chassisNumbers->filter(fn($ch) => $this->extractChassisYear($ch) === $yearFilter)
+                        : $variant->chassisNumbers;
+
+                    $cnt = $matchingCh->count();
+                    if (!$isFiltered || $cnt > 0) {
+                        $familiesCount++;
+                        $catHasMatching = true;
+                    }
+
+                    foreach ($matchingCh as $ch) {
+                        $stockCount++;
+                        if (strtoupper((string) ($ch->location ?? '')) === 'SHOW-ROOM') {
+                            $totalShowroom++;
+                        } else {
+                            $totalDepot++;
+                        }
+                    }
+                }
+                if (!$isFiltered || $catHasMatching) {
+                    $modelsCount++;
+                }
+            }
+
+            if (!$isFiltered || $stockCount > 0) {
+                $totalBrandsActive++;
+            }
+
             $totalModels += $modelsCount;
             $totalFamilies += $familiesCount;
             $totalStock += $stockCount;
-            
+
             $brandStats[] = [
-                'id' => $brand->id,
-                'name' => $brand->name,
-                'models_count' => $modelsCount,
+                'id'             => $brand->id,
+                'name'           => $brand->name,
+                'models_count'   => $modelsCount,
                 'families_count' => $familiesCount,
-                'total_stock' => $stockCount
+                'total_stock'    => $stockCount,
             ];
         }
-        
+
         return response()->json([
-            'total_models' => $totalModels,
+            'selected_year'  => $yearFilter,
+            'by_year'        => $byYear,
+            'total_brands'   => $isFiltered ? $totalBrandsActive : $brands->count(),
+            'total_models'   => $totalModels,
             'total_families' => $totalFamilies,
-            'total_stock' => $totalStock,
-            'brands' => $brandStats
+            'total_stock'    => $totalStock,
+            'total_showroom' => $totalShowroom,
+            'total_depot'    => $totalDepot,
+            'brands'         => $brandStats,
         ]);
     }
 
@@ -213,10 +315,32 @@ public function update(Request $request, $id)
             
             $validator = \Validator::make($request->all(), [
                 'name' => 'required|max:190',
+                'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+            ], [
+                'image.mimes' => 'Format non accepté ! Utilisez seulement : JPG, JPEG, PNG ou WEBP',
+                'image.max'   => 'Image trop grande ! Maximum 2MB autorisé',
             ]);
 
             if ($validator->fails()) {
                 return response()->json(['success' => false, 'message' => $validator->getMessageBag()->first()], 422);
+            }
+
+            if ($request->hasFile('image')) {
+                $image_size = $request->file('image')->getSize();
+                $result = \App\Models\Utility::updateStorageLimit(\Auth::user()->creatorId(), $image_size);
+                if ($result == 1) {
+                    $filenameWithExt = $request->file('image')->getClientOriginalName();
+                    $filename = pathinfo($filenameWithExt, PATHINFO_FILENAME);
+                    $extension = $request->file('image')->getClientOriginalExtension();
+                    $fileNameToStore = $filename . '_' . time() . '.' . $extension;
+
+                    $dir = 'uploads/category_image/';
+                    $path = \App\Models\Utility::upload_file($request, 'image', $fileNameToStore, $dir, []);
+                    if ($path['flag'] != 1) {
+                        return response()->json(['success' => false, 'message' => __($path['msg'])]);
+                    }
+                    $model->categorie_img = $fileNameToStore;
+                }
             }
 
             $model->name = $request->name;
@@ -334,6 +458,10 @@ public function update(Request $request, $id)
                     // Add model (category) to brand
                     $validator = \Validator::make($request->all(), [
                         'name' => 'required|max:190',
+                        'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+                    ], [
+                        'image.mimes' => 'Format non accepté ! Utilisez seulement : JPG, JPEG, PNG ou WEBP',
+                        'image.max'   => 'Image trop grande ! Maximum 2MB autorisé',
                     ]);
 
                     if ($validator->fails()) {
@@ -344,6 +472,25 @@ public function update(Request $request, $id)
                     $category->name = $request->name;
                     $category->reference = $request->input('reference');
                     $category->brand_id = $parentId;
+
+                    if ($request->hasFile('image')) {
+                        $image_size = $request->file('image')->getSize();
+                        $result = \App\Models\Utility::updateStorageLimit(\Auth::user()->creatorId(), $image_size);
+                        if ($result == 1) {
+                            $filenameWithExt = $request->file('image')->getClientOriginalName();
+                            $filename = pathinfo($filenameWithExt, PATHINFO_FILENAME);
+                            $extension = $request->file('image')->getClientOriginalExtension();
+                            $fileNameToStore = $filename . '_' . time() . '.' . $extension;
+
+                            $dir = 'uploads/category_image/';
+                            $path = \App\Models\Utility::upload_file($request, 'image', $fileNameToStore, $dir, []);
+                            if ($path['flag'] != 1) {
+                                return response()->json(['success' => false, 'message' => __($path['msg'])]);
+                            }
+                            $category->categorie_img = $fileNameToStore;
+                        }
+                    }
+
                     $category->save();
 
                     return response()->json(['success' => true, 'message' => __('Model added successfully.')]);
@@ -466,16 +613,33 @@ public function update(Request $request, $id)
         }
     }
 
-    // Get models for a brand
-    public function getModels($brandId)
+    // Get models for a brand (supports optional ?year=)
+    public function getModels(Request $request, $brandId)
     {
-        $models = \App\Models\ProductCategorie::where('brand_id', $brandId)->get();
+        $yearFilter = trim((string) $request->query('year', 'all'));
+        $query = \App\Models\ProductCategorie::where('brand_id', $brandId);
+        if ($yearFilter !== '' && $yearFilter !== 'all') {
+            $models = $query->with('variants.chassisNumbers')->get()->filter(function ($model) use ($yearFilter) {
+                foreach ($model->variants as $v) {
+                    foreach ($v->chassisNumbers as $ch) {
+                        if ($this->extractChassisYear($ch) === $yearFilter) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            })->values();
+            return response()->json(['models' => $models]);
+        }
+        $models = $query->get();
         return response()->json(['models' => $models]);
     }
 
-    // Get families for a model
-    public function getFamilies($modelId)
+    // Get families for a model (supports optional ?year=)
+    public function getFamilies(Request $request, $modelId)
     {
+        $yearFilter = trim((string) $request->query('year', 'all'));
+        $isFiltered = ($yearFilter !== '' && $yearFilter !== 'all');
         $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
         $query = \App\Models\ProductVariant::where('category_id', $modelId)->with('chassisNumbers');
         if ($hasMotoTable) {
@@ -483,15 +647,24 @@ public function update(Request $request, $id)
         }
         $families = $query->get();
 
-        // Add SHOW-ROOM and DEPOT counts (synced with real chassis count when present)
-        $families->each(function ($family) use ($hasMotoTable) {
-            $chassisCount = $family->chassisNumbers->count();
-            $total = $family->available_quantity;
+        // Add SHOW-ROOM and DEPOT counts (synced with real chassis count when present, filtered by year if active)
+        $families = $families->filter(function ($family) use ($isFiltered, $yearFilter) {
+            if (!$isFiltered) return true;
+            return $family->chassisNumbers->contains(fn($ch) => $this->extractChassisYear($ch) === $yearFilter);
+        })->values();
+
+        $families->each(function ($family) use ($hasMotoTable, $isFiltered, $yearFilter) {
+            $filteredCh = $isFiltered
+                ? $family->chassisNumbers->filter(fn($ch) => $this->extractChassisYear($ch) === $yearFilter)
+                : $family->chassisNumbers;
+
+            $chassisCount = $filteredCh->count();
+            $total = $isFiltered ? $chassisCount : $family->available_quantity;
             $family->quantity = $total;
             $family->has_moto_details = $hasMotoTable && $family->motoDetail !== null;
 
             if ($chassisCount > 0) {
-                $showroom = $family->chassisNumbers->where('location', 'SHOW-ROOM')->count();
+                $showroom = $filteredCh->filter(fn($ch) => strtoupper((string) ($ch->location ?? '')) === 'SHOW-ROOM')->count();
                 $family->qty_showroom = $showroom;
                 $family->qty_depot = max(0, $chassisCount - $showroom);
             } else {
@@ -503,15 +676,22 @@ public function update(Request $request, $id)
         return response()->json(['families' => $families]);
     }
 
-    // Get products (chassis numbers) for a family
-    public function getProducts($familyId)
+    // Get products (chassis numbers) for a family (supports optional ?year=)
+    public function getProducts(Request $request, $familyId)
     {
+        $yearFilter = trim((string) $request->query('year', 'all'));
+        $isFiltered = ($yearFilter !== '' && $yearFilter !== 'all');
+
         $variant = \App\Models\ProductVariant::with('chassisNumbers')->find($familyId);
         if (!$variant) {
             return response()->json(['products' => [], 'counters' => null]);
         }
 
-        $products = $variant->chassisNumbers->map(function($chassis) use ($variant) {
+        $chassisList = $isFiltered
+            ? $variant->chassisNumbers->filter(fn($ch) => $this->extractChassisYear($ch) === $yearFilter)->values()
+            : $variant->chassisNumbers;
+
+        $products = $chassisList->map(function($chassis) use ($variant) {
             return [
                 'id' => $chassis->id,
                 'name' => $variant->name,
@@ -522,9 +702,9 @@ public function update(Request $request, $id)
         });
 
         // Utiliser le compte réel des châssis lorsqu'ils existent, sinon quantity (>= 0)
-        $chassisCount = $variant->chassisNumbers->count();
-        if ($chassisCount > 0) {
-            $showroom = $variant->chassisNumbers->where('location', 'SHOW-ROOM')->count();
+        $chassisCount = $chassisList->count();
+        if ($chassisCount > 0 || $isFiltered) {
+            $showroom = $chassisList->filter(fn($ch) => strtoupper((string) ($ch->location ?? '')) === 'SHOW-ROOM')->count();
             $depot = max(0, $chassisCount - $showroom);
             $total = $chassisCount;
         } else {
@@ -801,7 +981,38 @@ public function update(Request $request, $id)
         return Excel::download(new StockTemplateExport(), 'Modele_Import_Stock.xlsx');
     }
 
-    // Import the stock from an xlsx/csv file following the template
+    // Clear all stock (chassis_numbers, product_variants, product_categories) while keeping all Brands & Orders intact
+    public function clearStock(Request $request)
+    {
+        if (\Auth::user()->type !== 'Owner' && !\Auth::user()->can('Delete Brand') && !\Auth::user()->can('Manage Brands')) {
+            return redirect()->back()->with('error', __('Permission denied.'));
+        }
+
+        $expectedPin = (string) (config('app.chassis_edit_pin') ?: env('CHASSIS_EDIT_PIN', '1234'));
+        $providedPin = trim((string) $request->input('pin', ''));
+        if ($providedPin === '' || !hash_equals($expectedPin, $providedPin)) {
+            return redirect()->back()->with('error', __('Code PIN incorrect. Réinitialisation du stock annulée.'));
+        }
+
+        if (strtoupper(trim((string) $request->input('confirm_text', ''))) !== 'VIDER') {
+            return redirect()->back()->with('error', __('Veuillez saisir VIDER pour confirmer la réinitialisation du stock.'));
+        }
+
+        try {
+            \DB::statement('SET FOREIGN_KEY_CHECKS=0');
+            \DB::table('chassis_numbers')->truncate();
+            \DB::table('product_variants')->truncate();
+            \DB::table('product_categories')->truncate();
+            \DB::statement('SET FOREIGN_KEY_CHECKS=1');
+
+            return redirect()->route('brands.index')->with('success', __('Stock vidé avec succès ! Toutes les marques et les commandes ont été conservées. Vous pouvez maintenant importer votre fichier Modele_Import_Stock.'));
+        } catch (\Exception $e) {
+            try { \DB::statement('SET FOREIGN_KEY_CHECKS=1'); } catch (\Throwable $t) {}
+            return redirect()->back()->with('error', __('Erreur lors de la réinitialisation du stock : ') . $e->getMessage());
+        }
+    }
+
+    // Import the stock from an xlsx/csv file following the template (adds only new chassis numbers, preserves exact dates)
     public function importStock(Request $request)
     {
         if (\Auth::user()->type !== 'Owner' && !\Auth::user()->can('Manage Brands') && !\Auth::user()->can('Manage Products') && !\Auth::user()->can('Create Products')) {
@@ -826,7 +1037,7 @@ public function update(Request $request, $id)
                 return redirect()->back()->with('error', __('Le fichier est vide.'));
             }
 
-            // Locate the header row and build a column index map
+            // Locate the header row and build a column index map (ignores extra helper columns like count "20")
             $colMap     = null;
             $startIndex = 0;
             foreach ($rows as $index => $row) {
@@ -839,26 +1050,128 @@ public function update(Request $request, $id)
             }
 
             if ($colMap === null || !isset($colMap['chassis'])) {
-                return redirect()->back()->with('error', __('En-têtes introuvables. Utilisez le modèle fourni (Marque, Modèle, Famille, Numéro de châssis).'));
+                return redirect()->back()->with('error', __('En-têtes introuvables. Utilisez le modèle fourni (Marque, Modèle, Famille, Numéro de châssis, Date, Lieu).'));
             }
 
-            $imported       = 0;
-            $skipped        = 0;
+            $imported        = 0;
+            $skippedExisting = 0;
+            $skippedEmpty    = 0;
+            $invalidDates    = 0;
             $touchedVariants = [];
+            $seenInFile      = [];
+
+            $importedDetails    = [];
+            $existingDetails    = [];
+            $emptyDetails       = [];
+            $invalidDateDetails = [];
+
+            // Carry-forward values for merged/grouped rows (e.g. line 40..59 sharing Marque/Modèle/Famille/Date/Lieu)
+            $lastBrand  = '';
+            $lastModel  = '';
+            $lastFamily = '';
+            $lastDate   = null;
+            $lastLieu   = '';
 
             for ($i = $startIndex; $i < count($rows); $i++) {
-                $row = $rows[$i];
+                $row      = $rows[$i];
+                $excelRow = $i + 1;
 
-                $brandName  = isset($colMap['marque']) ? trim((string) ($row[$colMap['marque']] ?? '')) : '';
-                $modelName  = isset($colMap['modele']) ? trim((string) ($row[$colMap['modele']] ?? '')) : '';
-                $familyName = isset($colMap['famille']) ? trim((string) ($row[$colMap['famille']] ?? '')) : '';
-                $chassisNo  = trim((string) ($row[$colMap['chassis']] ?? ''));
-                $rawDate    = isset($colMap['date']) ? ($row[$colMap['date']] ?? null) : null;
-                $rawLieu    = isset($colMap['lieu']) ? trim((string) ($row[$colMap['lieu']] ?? '')) : '';
+                $rawBrand   = isset($colMap['marque']) ? trim((string) ($row[$colMap['marque']] ?? '')) : '';
+                $rawModel   = isset($colMap['modele']) ? trim((string) ($row[$colMap['modele']] ?? '')) : '';
+                $rawFamily  = isset($colMap['famille']) ? trim((string) ($row[$colMap['famille']] ?? '')) : '';
+                $rawChassis = $row[$colMap['chassis']] ?? '';
+                // Clean chassis string (remove spaces/NBSP/newlines without altering alphanumeric characters)
+                $chassisNo = preg_replace('/[\x{00A0}\s]+/u', '', trim((string) $rawChassis));
+                $rawDate   = isset($colMap['date']) ? ($row[$colMap['date']] ?? null) : null;
+                $rawLieu   = isset($colMap['lieu']) ? trim((string) ($row[$colMap['lieu']] ?? '')) : '';
 
-                // A row is only useful if it has at least a chassis number and a brand/model/family
-                if ($chassisNo === '' || ($brandName === '' && $modelName === '' && $familyName === '')) {
-                    $skipped++;
+                // Update carry-forward context whenever cells are explicitly provided
+                if ($rawBrand !== '') {
+                    $lastBrand = $rawBrand;
+                }
+                if ($rawModel !== '') {
+                    $lastModel = $rawModel;
+                }
+                if ($rawFamily !== '') {
+                    $lastFamily = $rawFamily;
+                }
+                if ($rawDate !== null && trim((string) $rawDate) !== '') {
+                    $lastDate = $rawDate;
+                }
+                if ($rawLieu !== '') {
+                    $lastLieu = $rawLieu;
+                }
+
+                // Skip rows with no chassis number
+                if ($chassisNo === '') {
+                    $nonEmptyCells = array_values(array_filter(array_map(fn($v) => trim((string) $v), $row), fn($v) => $v !== ''));
+                    if (!empty($nonEmptyCells)) {
+                        $skippedEmpty++;
+                        $emptyDetails[] = [
+                            'row'     => $excelRow,
+                            'preview' => implode(' | ', array_slice($nonEmptyCells, 0, 5)),
+                            'reason'  => __('Aucun numéro de châssis'),
+                        ];
+                    }
+                    continue;
+                }
+
+                $brandName     = $rawBrand !== '' ? $rawBrand : $lastBrand;
+                $modelName     = $rawModel !== '' ? $rawModel : $lastModel;
+                $familyName    = $rawFamily !== '' ? $rawFamily : $lastFamily;
+                $effectiveDate = ($rawDate !== null && trim((string) $rawDate) !== '') ? $rawDate : $lastDate;
+                $effectiveLieu = $rawLieu !== '' ? $rawLieu : $lastLieu;
+
+                if ($brandName === '' && $modelName === '' && $familyName === '') {
+                    $skippedEmpty++;
+                    $emptyDetails[] = [
+                        'row'     => $excelRow,
+                        'preview' => $chassisNo,
+                        'reason'  => __('Marque / Modèle / Famille manquants'),
+                    ];
+                    continue;
+                }
+
+                // Duplicate guard inside the same Excel file (case-insensitive)
+                $chassisKey = mb_strtolower($chassisNo);
+                if (isset($seenInFile[$chassisKey])) {
+                    $skippedExisting++;
+                    $existingDetails[] = [
+                        'row'     => $excelRow,
+                        'chassis' => $chassisNo,
+                        'brand'   => $brandName,
+                        'model'   => $modelName,
+                        'family'  => $familyName,
+                        'date'    => $this->parseImportDate($effectiveDate) ?? '-',
+                        'reason'  => __('Doublon dans le fichier (déjà vu à la ligne :line)', ['line' => $seenInFile[$chassisKey]]),
+                    ];
+                    continue;
+                }
+                $seenInFile[$chassisKey] = $excelRow;
+
+                // Global duplicate guard: NEVER duplicate or overwrite an already-existing chassis number in stock
+                $existingChassis = ChassisNumber::with('variant.category.brand')
+                    ->whereRaw('LOWER(TRIM(chassis_number)) = ?', [$chassisKey])
+                    ->first();
+                if ($existingChassis) {
+                    $skippedExisting++;
+                    $exVar   = $existingChassis->variant;
+                    $exCat   = $exVar ? $exVar->category : null;
+                    $exBrand = $exCat ? $exCat->brand : null;
+                    $exPath  = trim(implode(' → ', array_filter([
+                        $exBrand ? $exBrand->name : null,
+                        $exCat ? $exCat->name : null,
+                        $exVar ? $exVar->name : null,
+                    ])));
+                    $existingDetails[] = [
+                        'row'     => $excelRow,
+                        'chassis' => $chassisNo,
+                        'brand'   => $brandName,
+                        'model'   => $modelName,
+                        'family'  => $familyName,
+                        'date'    => $existingChassis->date ?: '-',
+                        'reason'  => __('Déjà en stock') . ($exPath ? ' (' . $exPath . ')' : '') . ($existingChassis->location ? ' • ' . $existingChassis->location : ''),
+                    ];
                     continue;
                 }
 
@@ -869,7 +1182,7 @@ public function update(Request $request, $id)
                 $brand = $this->firstOrCreateCaseInsensitive(
                     Brand::class,
                     ['name' => $brandName],
-                    ['name' => $brandName, 'brand_img' => 'default.jpg']
+                    ['name' => $brandName, 'brand_img' => null]
                 );
 
                 $category = $this->firstOrCreateCaseInsensitive(
@@ -884,42 +1197,73 @@ public function update(Request $request, $id)
                     ['name' => $familyName, 'category_id' => $category->id, 'price' => 0, 'quantity' => 0]
                 );
 
-                $chassis = ChassisNumber::where('chassis_number', $chassisNo)
-                    ->where('variant_id', $variant->id)
-                    ->first();
-
-                if (!$chassis) {
-                    $chassis = new ChassisNumber();
-                    $chassis->chassis_number = $chassisNo;
-                    $chassis->variant_id     = $variant->id;
+                $parsedDate = $this->parseImportDate($effectiveDate);
+                if ($effectiveDate !== null && trim((string) $effectiveDate) !== '' && $parsedDate === null) {
+                    $invalidDates++;
+                    $invalidDateDetails[] = [
+                        'row'      => $excelRow,
+                        'chassis'  => $chassisNo,
+                        'raw_date' => (string) $effectiveDate,
+                    ];
                 }
 
-                $chassis->date     = $this->parseImportDate($rawDate);
-                $chassis->location = $this->normalizeLocation($rawLieu);
+                $normLocation = $this->normalizeLocation($effectiveLieu);
+
+                $chassis = new ChassisNumber();
+                $chassis->chassis_number = $chassisNo;
+                $chassis->variant_id     = $variant->id;
+                $chassis->date           = $parsedDate;
+                $chassis->location       = $normLocation;
                 $chassis->save();
 
                 $touchedVariants[$variant->id] = true;
                 $imported++;
+                $importedDetails[] = [
+                    'row'      => $excelRow,
+                    'chassis'  => $chassisNo,
+                    'brand'    => $brand->name,
+                    'model'    => $category->name,
+                    'family'   => $variant->name,
+                    'date'     => $parsedDate ?: '-',
+                    'location' => $normLocation,
+                ];
             }
 
-            // Keep variant quantities consistent with the number of chassis
+            // Keep variant quantities strictly synced with real chassis count
             foreach (array_keys($touchedVariants) as $variantId) {
                 $variant = ProductVariant::find($variantId);
                 if ($variant) {
-                    $count = $variant->chassisNumbers()->count();
-                    if ($count > ($variant->quantity ?? 0)) {
-                        $variant->quantity = $count;
-                        $variant->save();
-                    }
+                    $variant->quantity = $variant->chassisNumbers()->count();
+                    $variant->save();
                 }
             }
 
-            $message = __(':imported numéro(s) de châssis importé(s).', ['imported' => $imported]);
-            if ($skipped > 0) {
-                $message .= ' ' . __(':skipped ligne(s) ignorée(s) (doublons ou incomplètes).', ['skipped' => $skipped]);
+            $message = __(':imported nouveau(x) numéro(s) de châssis importé(s).', ['imported' => $imported]);
+            if ($skippedExisting > 0) {
+                $message .= ' ' . __(':count déjà existant(s) ignoré(s).', ['count' => $skippedExisting]);
+            }
+            if ($skippedEmpty > 0) {
+                $message .= ' ' . __(':count ligne(s) vide(s) ignorée(s).', ['count' => $skippedEmpty]);
+            }
+            if ($invalidDates > 0) {
+                $message .= ' ' . __('Attention : :count date(s) non reconnue(s).', ['count' => $invalidDates]);
             }
 
-            return redirect()->route('brands.index')->with('success', $message);
+            $importReport = [
+                'file_name'        => $request->file('import_file')->getClientOriginalName(),
+                'imported_count'   => $imported,
+                'existing_count'   => $skippedExisting,
+                'empty_count'      => $skippedEmpty,
+                'invalid_dates'    => $invalidDates,
+                'imported_rows'    => $importedDetails,
+                'existing_rows'    => $existingDetails,
+                'empty_rows'       => $emptyDetails,
+                'invalid_date_rows'=> $invalidDateDetails,
+            ];
+
+            return redirect()->route('brands.index')
+                ->with('success', $message)
+                ->with('import_report', $importReport);
         } catch (\Exception $e) {
             return redirect()->back()->with('error', __('Erreur lors de l\'import: ') . $e->getMessage());
         }
@@ -940,11 +1284,11 @@ public function update(Request $request, $id)
                 $map['modele'] = $index;
             } elseif (\Illuminate\Support\Str::contains($key, 'famille') || \Illuminate\Support\Str::contains($key, 'designation')) {
                 $map['famille'] = $index;
-            } elseif (\Illuminate\Support\Str::contains($key, 'chassis') || \Illuminate\Support\Str::contains($key, 'numero')) {
+            } elseif (\Illuminate\Support\Str::contains($key, 'chassis') || \Illuminate\Support\Str::contains($key, 'numero') || $key === 'ref' || $key === 'reference') {
                 $map['chassis'] = $index;
             } elseif (\Illuminate\Support\Str::contains($key, 'date')) {
                 $map['date'] = $index;
-            } elseif (\Illuminate\Support\Str::contains($key, 'lieu') || \Illuminate\Support\Str::contains($key, 'location') || \Illuminate\Support\Str::contains($key, 'emplacement')) {
+            } elseif (\Illuminate\Support\Str::contains($key, 'lieu') || \Illuminate\Support\Str::contains($key, 'location') || \Illuminate\Support\Str::contains($key, 'emplacement') || \Illuminate\Support\Str::contains($key, 'depot') || \Illuminate\Support\Str::contains($key, 'showroom')) {
                 $map['lieu'] = $index;
             }
         }
@@ -968,23 +1312,70 @@ public function update(Request $request, $id)
         return preg_replace('/[^a-z]/', '', $value);
     }
 
-    // Parse a date coming from Excel (serial number or string) into Y-m-d or null
+    // Parse a date coming from Excel (serial number, Y-m-d, d/m/Y, m/d/Y like 11/20/2026, etc.) into exact Y-m-d
     private function parseImportDate($value)
     {
-        if ($value === null || $value === '') {
+        if ($value === null) {
             return null;
         }
 
-        if (is_numeric($value)) {
-            try {
-                return ExcelDate::excelToDateTimeObject((float) $value)->format('Y-m-d');
-            } catch (\Exception $e) {
-                // fall through to string parsing
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d');
+        }
+
+        $str = trim((string) $value);
+        if ($str === '') {
+            return null;
+        }
+
+        // 1. Excel serial date number (e.g. 46049 -> 2026-01-27)
+        if (is_numeric($str)) {
+            $num = (float) $str;
+            if ($num > 20000 && $num < 90000) {
+                try {
+                    return ExcelDate::excelToDateTimeObject($num, new \DateTimeZone('UTC'))->format('Y-m-d');
+                } catch (\Exception $e) {
+                    // fall through
+                }
             }
         }
 
+        // 2. ISO format YYYY-MM-DD or YYYY/MM/DD (with optional time)
+        if (preg_match('/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/', $str, $m)) {
+            $y = (int) $m[1]; $mo = (int) $m[2]; $d = (int) $m[3];
+            if (checkdate($mo, $d, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $mo, $d);
+            }
+        }
+
+        // 3. Slash/dash/dot formats: DD/MM/YYYY or MM/DD/YYYY (handles both 20/11/2026 and 11/20/2026 accurately!)
+        if (preg_match('/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/', $str, $m)) {
+            $p1 = (int) $m[1];
+            $p2 = (int) $m[2];
+            $y  = (int) $m[3];
+            if ($y < 100) {
+                $y += 2000;
+            }
+            if ($p1 > 12 && $p2 <= 12 && checkdate($p2, $p1, $y)) {
+                // Definitely DD/MM/YYYY (e.g. 20/11/2026)
+                return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            }
+            if ($p2 > 12 && $p1 <= 12 && checkdate($p1, $p2, $y)) {
+                // Definitely MM/DD/YYYY (e.g. 11/20/2026)
+                return sprintf('%04d-%02d-%02d', $y, $p1, $p2);
+            }
+            // Ambiguous (both <= 12): French/Moroccan standard DD/MM/YYYY
+            if (checkdate($p2, $p1, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            }
+            if (checkdate($p1, $p2, $y)) {
+                return sprintf('%04d-%02d-%02d', $y, $p1, $p2);
+            }
+        }
+
+        // 4. Fallback Carbon::parse
         try {
-            return Carbon::parse($value)->format('Y-m-d');
+            return Carbon::parse($str)->format('Y-m-d');
         } catch (\Exception $e) {
             return null;
         }

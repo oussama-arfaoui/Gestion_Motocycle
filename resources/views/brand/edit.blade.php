@@ -18,9 +18,9 @@
                 onchange="validateBrandImage(this)">
             <div id="brand-img-error" class="alert alert-danger py-2 mt-1" style="display:none;"></div>
             @if($brand->brand_img)
-                <img id="brandPreview" src="{{ \App\Models\Utility::get_file('uploads/brand_image/'.$brand->brand_img) }}" width="20%" class="mt-2"/>
+                <img id="brandPreview" src="{{ \App\Models\Utility::get_file('uploads/brand_image/'.$brand->brand_img) }}" onerror="this.onerror=null;this.src='{{ asset('assets/storefront/category-2.jpeg') }}';" width="20%" class="mt-2 rounded" style="max-height:90px;object-fit:cover;"/>
             @else
-                <img id="brandPreview" src="" width="20%" class="mt-2"/>
+                <img id="brandPreview" src="{{ asset('assets/storefront/category-2.jpeg') }}" width="20%" class="mt-2 rounded" style="max-height:90px;object-fit:cover;"/>
             @endif
         </div>
     </div>

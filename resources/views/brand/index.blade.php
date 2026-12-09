@@ -1,5 +1,8 @@
 @php
 $brand_logo = rtrim(\App\Models\Utility::get_file('uploads/brand_image/'), '/');
+$category_img_base = rtrim(\App\Models\Utility::get_file('uploads/category_image/'), '/');
+$family_img_base = rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/');
+$default_brand_fallback = asset('assets/storefront/category-2.jpeg');
 $canCreate = \Auth::user()->type === 'Owner' || \Auth::user()->can('Create Brand') || \Auth::user()->can('Manage Brands') || \Auth::user()->can('Manage Products');
 $canEdit   = \Auth::user()->type === 'Owner' || \Auth::user()->can('Edit Brand')   || \Auth::user()->can('Manage Brands') || \Auth::user()->can('Manage Products');
 $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand') || \Auth::user()->can('Manage Brands') || \Auth::user()->can('Manage Products');
@@ -33,6 +36,11 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                     <i class="ti ti-file-import me-1"></i> {{ __('Importer') }}
                 </button>
                 @endif
+                @if($canDelete)
+                <button class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#clearStockModal">
+                    <i class="ti ti-trash-x me-1"></i> {{ __('Vider Stock') }}
+                </button>
+                @endif
                 <button class="btn btn-outline-primary" onclick="analyzeAllStock()">
                     <i class="ti ti-chart-bar me-1"></i> {{ __('Analyser Stock') }}
                 </button>
@@ -51,63 +59,276 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
 </div>
 
 <!-- Stats Cards -->
+@if (session('import_report'))
+@php $rep = session('import_report'); @endphp
+<div class="row mb-4" id="importReportCard">
+    <div class="col-12">
+        <div class="card border border-info shadow-sm">
+            <div class="card-header bg-light d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <strong class="text-dark"><i class="ti ti-report-analytics text-info me-1"></i>{{ __('Rapport d\'importation') }}</strong>
+                    <span class="text-muted small">({{ $rep['file_name'] ?? '' }})</span>
+                    <span class="badge bg-success">{{ __('Importés') }} : {{ $rep['imported_count'] ?? 0 }}</span>
+                    <span class="badge bg-warning text-dark">{{ __('Déjà existants / Ignorés') }} : {{ $rep['existing_count'] ?? 0 }}</span>
+                    <span class="badge bg-secondary">{{ __('Sans châssis / Vides') }} : {{ $rep['empty_count'] ?? 0 }}</span>
+                    @if (!empty($rep['invalid_dates']))
+                        <span class="badge bg-danger">{{ __('Dates invalides') }} : {{ $rep['invalid_dates'] }}</span>
+                    @endif
+                </div>
+                <button type="button" class="btn-close" onclick="document.getElementById('importReportCard').remove()" aria-label="Close"></button>
+            </div>
+            <div class="card-body p-3">
+                <ul class="nav nav-tabs nav-tabs-sm mb-3" role="tablist">
+                    <li class="nav-item">
+                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) > 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabExisting" role="tab">
+                            <i class="ti ti-alert-circle text-warning me-1"></i>{{ __('Ignorés / Déjà existants') }} ({{ $rep['existing_count'] ?? 0 }})
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) > 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabEmpty" role="tab">
+                            <i class="ti ti-file-off text-secondary me-1"></i>{{ __('Lignes sans châssis') }} ({{ $rep['empty_count'] ?? 0 }})
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) == 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabImported" role="tab">
+                            <i class="ti ti-circle-check text-success me-1"></i>{{ __('Nouveaux importés') }} ({{ $rep['imported_count'] ?? 0 }})
+                        </a>
+                    </li>
+                    @if (!empty($rep['invalid_date_rows']))
+                    <li class="nav-item">
+                        <a class="nav-link text-danger" data-bs-toggle="tab" href="#impTabBadDates" role="tab">
+                            <i class="ti ti-calendar-off me-1"></i>{{ __('Dates non reconnues') }} ({{ count($rep['invalid_date_rows']) }})
+                        </a>
+                    </li>
+                    @endif
+                </ul>
+
+                <div class="tab-content">
+                    {{-- Existing / Skipped duplicates --}}
+                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) > 0 ? 'show active' : '' }}" id="impTabExisting">
+                        @if (!empty($rep['existing_rows']))
+                            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                                <table class="table table-sm table-bordered table-hover mb-0 align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width:80px;">{{ __('Ligne') }}</th>
+                                            <th>{{ __('Numéro de châssis') }}</th>
+                                            <th>{{ __('Marque / Modèle / Famille') }}</th>
+                                            <th style="width:110px;">{{ __('Date') }}</th>
+                                            <th>{{ __('Raison') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($rep['existing_rows'] as $er)
+                                            <tr>
+                                                <td><span class="badge bg-light text-dark border">#{{ $er['row'] }}</span></td>
+                                                <td class="fw-bold font-monospace">{{ $er['chassis'] }}</td>
+                                                <td class="small">{{ $er['brand'] }} → {{ $er['model'] }} → {{ $er['family'] }}</td>
+                                                <td class="small">{{ $er['date'] }}</td>
+                                                <td class="small text-warning-emphasis">{{ $er['reason'] }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @else
+                            <div class="text-muted small">{{ __('Aucun numéro de châssis ignoré.') }}</div>
+                        @endif
+                    </div>
+
+                    {{-- Empty / non-chassis lines (e.g. TOTAL row) --}}
+                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) > 0 ? 'show active' : '' }}" id="impTabEmpty">
+                        @if (!empty($rep['empty_rows']))
+                            <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
+                                <table class="table table-sm table-bordered mb-0 align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width:80px;">{{ __('Ligne') }}</th>
+                                            <th>{{ __('Contenu de la ligne') }}</th>
+                                            <th>{{ __('Raison') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($rep['empty_rows'] as $em)
+                                            <tr>
+                                                <td><span class="badge bg-light text-dark border">#{{ $em['row'] }}</span></td>
+                                                <td class="small font-monospace">{{ $em['preview'] }}</td>
+                                                <td class="small text-muted">{{ $em['reason'] }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @else
+                            <div class="text-muted small">{{ __('Aucune ligne vide ou sans châssis.') }}</div>
+                        @endif
+                    </div>
+
+                    {{-- Newly imported rows --}}
+                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) == 0 ? 'show active' : '' }}" id="impTabImported">
+                        @if (!empty($rep['imported_rows']))
+                            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                                <table class="table table-sm table-bordered table-hover mb-0 align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width:80px;">{{ __('Ligne') }}</th>
+                                            <th>{{ __('Numéro de châssis') }}</th>
+                                            <th>{{ __('Marque / Modèle / Famille') }}</th>
+                                            <th style="width:110px;">{{ __('Date') }}</th>
+                                            <th style="width:110px;">{{ __('Lieu') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($rep['imported_rows'] as $ir)
+                                            <tr>
+                                                <td><span class="badge bg-light text-dark border">#{{ $ir['row'] }}</span></td>
+                                                <td class="fw-bold font-monospace text-success">{{ $ir['chassis'] }}</td>
+                                                <td class="small">{{ $ir['brand'] }} → {{ $ir['model'] }} → {{ $ir['family'] }}</td>
+                                                <td class="small">{{ $ir['date'] }}</td>
+                                                <td><span class="badge {{ $ir['location'] === 'SHOW-ROOM' ? 'bg-success' : 'bg-secondary' }}">{{ $ir['location'] }}</span></td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @else
+                            <div class="text-muted small">{{ __('Aucun nouveau numéro de châssis importé.') }}</div>
+                        @endif
+                    </div>
+
+                    @if (!empty($rep['invalid_date_rows']))
+                    <div class="tab-pane fade" id="impTabBadDates">
+                        <div class="table-responsive" style="max-height: 240px; overflow-y: auto;">
+                            <table class="table table-sm table-bordered mb-0 align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th style="width:80px;">{{ __('Ligne') }}</th>
+                                        <th>{{ __('Numéro de châssis') }}</th>
+                                        <th>{{ __('Date brute non reconnue') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($rep['invalid_date_rows'] as $bd)
+                                        <tr>
+                                            <td><span class="badge bg-light text-dark border">#{{ $bd['row'] }}</span></td>
+                                            <td class="font-monospace">{{ $bd['chassis'] }}</td>
+                                            <td class="text-danger">{{ $bd['raw_date'] }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
+
 <div class="row mb-4">
     <div class="col-md-3 col-sm-6 mb-3">
-        <div class="card border-0 shadow-sm bg-gradient-primary text-white h-100">
-            <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h6 class="text-white-50 mb-1">{{ __('Marques') }}</h6>
-                        <h3 class="mb-0 fw-bold">{{ $brands->count() }}</h3>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-stock">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="kpi-label">{{ __('Stock Total Moto') }}</div>
+                    <h2 class="kpi-value mb-1" id="total-stock">-</h2>
+                    <div class="kpi-sub">
+                        {{ __('Show-Room') }}: <strong id="total-showroom">0</strong> • {{ __('Dépôt') }}: <strong id="total-depot">0</strong>
                     </div>
-                    <div class="text-white-25">
-                        <i class="ti ti-building" style="font-size: 2.5rem;"></i>
-                    </div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-motorbike"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-md-3 col-sm-6 mb-3">
-        <div class="card border-0 shadow-sm bg-gradient-success text-white h-100">
-            <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h6 class="text-white-50 mb-1">{{ __('Modèles') }}</h6>
-                        <h3 class="mb-0 fw-bold" id="total-models">-</h3>
-                    </div>
-                    <div class="text-white-25">
-                        <i class="ti ti-car" style="font-size: 2.5rem;"></i>
-                    </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-brands">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="kpi-label">{{ __('Total Marques') }}</div>
+                    <h2 class="kpi-value mb-0" id="total-brands">{{ $brands->count() }}</h2>
+                    <div class="kpi-sub">{{ __('Catalogue actif') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-building"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-md-3 col-sm-6 mb-3">
-        <div class="card border-0 shadow-sm bg-gradient-info text-white h-100">
-            <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h6 class="text-white-50 mb-1">{{ __('Familles') }}</h6>
-                        <h3 class="mb-0 fw-bold" id="total-families">-</h3>
-                    </div>
-                    <div class="text-white-25">
-                        <i class="ti ti-folders" style="font-size: 2.5rem;"></i>
-                    </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-models">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="kpi-label">{{ __('Total Modèles') }}</div>
+                    <h2 class="kpi-value mb-0" id="total-models">-</h2>
+                    <div class="kpi-sub">{{ __('Modèles enregistrés') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-car"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-md-3 col-sm-6 mb-3">
-        <div class="card border-0 shadow-sm bg-gradient-warning text-white h-100">
-            <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div>
-                        <h6 class="text-white-50 mb-1">{{ __('Stock Total') }}</h6>
-                        <h3 class="mb-0 fw-bold" id="total-stock">-</h3>
-                    </div>
-                    <div class="text-white-25">
-                        <i class="ti ti-package" style="font-size: 2.5rem;"></i>
-                    </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-families">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="kpi-label">{{ __('Total Familles') }}</div>
+                    <h2 class="kpi-value mb-0" id="total-families">-</h2>
+                    <div class="kpi-sub">{{ __('Familles / Variantes') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-folders"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="card border-0 shadow-sm bg-light">
+            <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2 small fw-semibold">
+                    <span class="badge bg-primary px-2 py-1">{{ __('Marque') }} : <span id="chain-brands">{{ $brands->count() }}</span></span>
+                    <i class="ti ti-arrow-right text-muted"></i>
+                    <span class="badge bg-success px-2 py-1">{{ __('Modèle') }} : <span id="chain-models">0</span></span>
+                    <i class="ti ti-arrow-right text-muted"></i>
+                    <span class="badge bg-info px-2 py-1">{{ __('Famille') }} : <span id="chain-families">0</span></span>
+                    <i class="ti ti-arrow-right text-muted"></i>
+                    <span class="badge bg-warning text-dark px-2 py-1">{{ __('Numéro de châssis / REF') }} : <span id="chain-stock">0</span></span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-1" id="yearQuickPills">
+                    <span class="small text-muted me-1"><i class="ti ti-calendar me-1"></i>{{ __('Année') }} :</span>
+                    <button type="button" class="btn btn-xs btn-primary py-0 px-2 year-pill-btn active" data-year="all">{{ __('Toutes') }}</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    {{-- Collapsible Group-by-Year Breakdown Table --}}
+    <div class="col-12 mt-2 d-none" id="groupByYearPanel">
+        <div class="card border border-primary shadow-sm">
+            <div class="card-header bg-light py-2 px-3 d-flex justify-content-between align-items-center">
+                <strong class="small text-dark"><i class="ti ti-calendar-stats text-primary me-1"></i>{{ __('Stock groupé par année') }}</strong>
+                <button type="button" class="btn-close btn-sm" onclick="document.getElementById('groupByYearPanel').classList.add('d-none')" aria-label="Close"></button>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">{{ __('Année') }}</th>
+                                <th class="text-center">{{ __('Stock Total Moto') }}</th>
+                                <th class="text-center">{{ __('Show-Room') }}</th>
+                                <th class="text-center">{{ __('Dépôt') }}</th>
+                                <th class="text-center">{{ __('Marques') }}</th>
+                                <th class="text-center">{{ __('Modèles') }}</th>
+                                <th class="text-center">{{ __('Familles') }}</th>
+                                <th class="text-end pe-3">{{ __('Action') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody id="groupByYearTbody"></tbody>
+                    </table>
                 </div>
             </div>
         </div>
@@ -120,7 +341,7 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
         <div class="card border-0 shadow-sm">
             <div class="card-body">
                 <div class="row g-3 align-items-end">
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label fw-semibold">{{ __('Recherche rapide') }}</label>
                         <div class="input-group">
                             <span class="input-group-text bg-white border-end-0">
@@ -129,7 +350,13 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                             <input type="text" class="form-control border-start-0" id="quickSearch" placeholder="{{ __('Rechercher une marque, modèle, famille...') }}">
                         </div>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
+                        <label class="form-label fw-semibold">{{ __('Année') }}</label>
+                        <select class="form-select" id="filterYear">
+                            <option value="all">{{ __('Toutes les années') }}</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
                         <label class="form-label fw-semibold">{{ __('Filtrer par') }}</label>
                         <select class="form-select" id="filterType">
                             <option value="all">{{ __('Tout afficher') }}</option>
@@ -137,7 +364,7 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                             <option value="without-stock">{{ __('Sans stock') }}</option>
                         </select>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label fw-semibold">{{ __('Trier par') }}</label>
                         <select class="form-select" id="sortBy">
                             <option value="name">{{ __('Nom (A-Z)') }}</option>
@@ -145,6 +372,11 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                             <option value="stock">{{ __('Stock (croissant)') }}</option>
                             <option value="stock-desc">{{ __('Stock (décroissant)') }}</option>
                         </select>
+                    </div>
+                    <div class="col-md-2">
+                        <button type="button" class="btn btn-outline-primary w-100" id="toggleGroupByYearBtn">
+                            <i class="ti ti-calendar-stats me-1"></i>{{ __('Par année') }}
+                        </button>
                     </div>
                 </div>
             </div>
@@ -202,82 +434,85 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                                 <div class="row g-4" id="brands-grid">
                                     @foreach ($brands as $brand)
                                         <div class="col-xl-3 col-lg-4 col-md-6">
-                                            <div class="card border-0 shadow-sm h-100 brand-card" data-brand-id="{{ $brand->id }}">
-                                                <div class="card-body">
-                                                    <div class="d-flex align-items-start justify-content-between mb-3">
-                                                        <div class="flex-shrink-0">
-                                                            @if ($brand->brand_img)
-                                                                <img src="{{ $brand_logo }}/{{ $brand->brand_img }}" alt="{{ $brand->name }}" 
-                                                                     class="rounded-2" style="width: 64px; height: 64px; object-fit: cover;">
-                                                            @else
-                                                                <div class="bg-primary bg-opacity-10 rounded-2 d-flex align-items-center justify-content-center" 
-                                                                     style="width: 64px; height: 64px;">
-                                                                    <i class="ti ti-building text-primary" style="font-size: 28px;"></i>
-                                                                </div>
-                                                            @endif
-                                                        </div>
-                                                        @if($canEdit || $canDelete)
-                                                        <div class="dropdown">
-                                                            <button class="btn btn-sm btn-light" data-bs-toggle="dropdown">
-                                                                <i class="ti ti-dots-vertical"></i>
-                                                            </button>
-                                                            <ul class="dropdown-menu dropdown-menu-end">
-                                                                @if($canEdit)
-                                                                <li>
-                                                                    <a href="#!" class="dropdown-item"
-                                                                       data-url="{{ route('brands.edit', $brand->id) }}"
-                                                                       data-ajax-popup="true"
-                                                                       data-title="{{ __('Modifier la marque') }}">
-                                                                        <i class="ti ti-edit me-2"></i>{{ __('Modifier') }}
-                                                                    </a>
-                                                                </li>
-                                                                @endif
-                                                                @if($canEdit && $canDelete)<li><hr class="dropdown-divider"></li>@endif
-                                                                @if($canDelete)
-                                                                <li>
-                                                                    <a href="#!" class="dropdown-item text-danger bs-pass-para"
-                                                                       data-title="{{ __('Supprimer la marque') }}"
-                                                                       data-confirm="{{ __('Êtes-vous sûr?') }}"
-                                                                       data-text="{{ __('Cette action ne peut pas être annulée. Voulez-vous continuer?') }}"
-                                                                       data-confirm-yes="delete-form-{{ $brand->id }}">
-                                                                        <i class="ti ti-trash me-2"></i>{{ __('Supprimer') }}
-                                                                    </a>
-                                                                    {!! Form::open(['method' => 'DELETE', 'route' => ['brands.destroy', $brand->id], 'id' => 'delete-form-' . $brand->id]) !!}
-                                                                    {!! Form::close() !!}
-                                                                </li>
-                                                                @endif
-                                                            </ul>
-                                                        </div>
+                                            <div class="card shadow-sm h-100 brand-card" data-brand-id="{{ $brand->id }}">
+                                                @if($canEdit || $canDelete)
+                                                <div class="dropdown brand-card-actions">
+                                                    <button class="btn btn-sm brand-dots-btn" data-bs-toggle="dropdown" aria-label="Actions">
+                                                        <i class="ti ti-dots-vertical"></i>
+                                                    </button>
+                                                    <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                                                        @if($canEdit)
+                                                        <li>
+                                                            <a href="#!" class="dropdown-item"
+                                                               data-url="{{ route('brands.edit', $brand->id) }}"
+                                                               data-ajax-popup="true"
+                                                               data-title="{{ __('Modifier la marque') }}">
+                                                                <i class="ti ti-edit me-2"></i>{{ __('Modifier') }}
+                                                            </a>
+                                                        </li>
                                                         @endif
+                                                        @if($canEdit && $canDelete)<li><hr class="dropdown-divider"></li>@endif
+                                                        @if($canDelete)
+                                                        <li>
+                                                            <a href="#!" class="dropdown-item text-danger bs-pass-para"
+                                                               data-title="{{ __('Supprimer la marque') }}"
+                                                               data-confirm="{{ __('Êtes-vous sûr?') }}"
+                                                               data-text="{{ __('Cette action ne peut pas être annulée. Voulez-vous continuer?') }}"
+                                                               data-confirm-yes="delete-form-{{ $brand->id }}">
+                                                                <i class="ti ti-trash me-2"></i>{{ __('Supprimer') }}
+                                                            </a>
+                                                            {!! Form::open(['method' => 'DELETE', 'route' => ['brands.destroy', $brand->id], 'id' => 'delete-form-' . $brand->id]) !!}
+                                                            {!! Form::close() !!}
+                                                        </li>
+                                                        @endif
+                                                    </ul>
+                                                </div>
+                                                @endif
+
+                                                <div class="card-body d-flex flex-column text-center p-3">
+                                                    <div class="brand-logo-stage">
+                                                        <img src="{{ $brand->brand_img ? ($brand_logo . '/' . $brand->brand_img) : $default_brand_fallback }}"
+                                                             alt="{{ $brand->name }}"
+                                                             onerror="this.onerror=null;this.src='{{ $default_brand_fallback }}';"
+                                                             class="brand-logo-img">
                                                     </div>
-                                                    
-                                                    <h5 class="card-title fw-bold mb-1">{{ $brand->name }}</h5>
-                                                    <p class="text-muted small mb-3">{{ __('Marque') }}</p>
-                                                    
-                                                    <div class="d-flex justify-content-between align-items-center mb-3">
-                                                        <div class="d-flex gap-3">
-                                                            <div class="text-center">
-                                                                <div class="fw-bold text-primary" id="brand-models-{{ $brand->id }}">-</div>
-                                                                <div class="text-muted small">{{ __('Modèles') }}</div>
-                                                            </div>
-                                                            <div class="text-center">
-                                                                <div class="fw-bold text-success" id="brand-stock-{{ $brand->id }}">-</div>
-                                                                <div class="text-muted small">{{ __('Stock') }}</div>
-                                                            </div>
+
+                                                    <h5 class="card-title fw-bold mb-1 text-truncate" title="{{ $brand->name }}">{{ $brand->name }}</h5>
+                                                    <div class="mb-3">
+                                                        <span class="brand-type-pill">{{ __('Marque') }}</span>
+                                                    </div>
+
+                                                    <div class="brand-stats-pill d-flex justify-content-between align-items-center mb-3 mt-auto">
+                                                        <div class="text-center flex-fill">
+                                                            <div class="brand-stat-num text-primary" id="brand-models-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-lbl">{{ __('Modèle') }}</div>
+                                                        </div>
+                                                        <i class="ti ti-arrow-right text-muted opacity-50" style="font-size: 11px;"></i>
+                                                        <div class="text-center flex-fill">
+                                                            <div class="brand-stat-num text-info" id="brand-families-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-lbl">{{ __('Famille') }}</div>
+                                                        </div>
+                                                        <i class="ti ti-arrow-right text-muted opacity-50" style="font-size: 11px;"></i>
+                                                        <div class="text-center flex-fill">
+                                                            <div class="brand-stat-num text-success" id="brand-stock-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-lbl">{{ __('Châssis / REF') }}</div>
                                                         </div>
                                                     </div>
-                                                    
-                                                    <button class="btn btn-primary w-100 drill-down-btn" 
+
+                                                    <button class="btn btn-primary w-100 drill-down-btn brand-view-btn"
                                                             data-level="models"
                                                             data-brand-id="{{ $brand->id }}"
                                                             data-brand-name="{{ $brand->name }}"
                                                             onclick="handleDrillDown(this)">
-                                                        <i class="ti ti-arrow-right me-2"></i>{{ __('Voir les modèles') }}
+                                                        {{ __('Voir les modèles') }} <i class="ti ti-arrow-right ms-1"></i>
                                                     </button>
                                                 </div>
                                             </div>
                                         </div>
                                     @endforeach
+                                </div>
+                                <div class="row mt-4">
+                                    <div class="col-12" id="brands-pagination-bar"></div>
                                 </div>
                             </div>
                         @endif
@@ -668,6 +903,9 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                         <div>
                             <div class="fw-semibold mb-1">{{ __('Format attendu') }}</div>
                             <div class="small mb-2">{{ __('Colonnes : Marque, Modèle, Famille, Numéro de châssis, Date, Lieu (DEPOT / SHOW-ROOM).') }}</div>
+                            <div class="small text-muted mb-2">
+                                <i class="ti ti-shield-check text-success me-1"></i>{{ __('Ajoute uniquement les nouveaux numéros de châssis (aucun doublon, les dates existantes ne sont jamais écrasées). Les lignes groupées et les colonnes supplémentaires sont gérées automatiquement.') }}
+                            </div>
                             <a href="{{ route('brands.template') }}" class="btn btn-sm btn-outline-primary">
                                 <i class="ti ti-download me-1"></i>{{ __('Télécharger le modèle') }}
                             </a>
@@ -683,6 +921,45 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
                     <button type="submit" class="btn btn-info text-white">
                         <i class="ti ti-upload me-1"></i>{{ __('Importer') }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
+
+@if($canDelete)
+<!-- Clear Stock Modal (Keep ONLY Brands & Orders) -->
+<div class="modal fade" id="clearStockModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="{{ route('brands.clear_stock') }}" method="POST">
+                @csrf
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title text-white"><i class="ti ti-alert-triangle me-2"></i>{{ __('Vider tout le stock (garder les marques)') }}</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning small">
+                        <strong>{{ __('Attention :') }}</strong> {{ __('Cette action va supprimer tous les Modèles, Familles et Numéros de châssis actuellement en stock afin de repartir à zéro avec votre fichier Modele_Import_Stock.') }}
+                        <br><span class="text-success fw-semibold">{{ __('✔ Toutes vos Marques (et logos) ainsi que l\'historique des Commandes sont conservés.') }}</span>
+                    </div>
+                    <div class="mb-3">
+                        <label for="clearStockPinInput" class="form-label fw-semibold">
+                            <i class="ti ti-lock me-1 text-danger"></i>{{ __('Mot de passe / Code PIN administrateur') }} <span class="text-danger">*</span>
+                        </label>
+                        <input type="password" class="form-control" id="clearStockPinInput" name="pin" placeholder="••••" required autocomplete="new-password">
+                    </div>
+                    <div class="mb-2">
+                        <label for="clearStockConfirmInput" class="form-label fw-semibold">{{ __('Tapez VIDER pour confirmer') }} <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="clearStockConfirmInput" name="confirm_text" placeholder="VIDER" required autocomplete="off">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
+                    <button type="submit" class="btn btn-danger">
+                        <i class="ti ti-trash-x me-1"></i>{{ __('Vider le stock maintenant') }}
                     </button>
                 </div>
             </form>
@@ -727,6 +1004,145 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
         background-color: rgba(13,110,253,.05);
     }
     #brandCropperImage { max-width: 100%; display: block; }
+
+    /* High-Contrast KPI Gradient Cards */
+    .kpi-card {
+        border-radius: 14px !important;
+        color: #ffffff !important;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .kpi-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 26px rgba(15, 23, 42, 0.14) !important;
+    }
+    .kpi-card-stock    { background: linear-gradient(135deg, #ff5a00 0%, #f59e0b 100%) !important; }
+    .kpi-card-brands   { background: linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%) !important; }
+    .kpi-card-models   { background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important; }
+    .kpi-card-families { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%) !important; }
+    .kpi-label {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: rgba(255, 255, 255, 0.9) !important;
+        margin-bottom: 4px;
+    }
+    .kpi-value {
+        font-size: 2rem;
+        font-weight: 800;
+        line-height: 1.1;
+        color: #ffffff !important;
+    }
+    .kpi-sub {
+        font-size: 11.5px;
+        color: rgba(255, 255, 255, 0.85) !important;
+        margin-top: 4px;
+    }
+    .kpi-icon-box {
+        width: 52px;
+        height: 52px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.75rem;
+        color: #ffffff !important;
+        flex-shrink: 0;
+    }
+
+    /* Centered Premium Brand Cards */
+    .brand-card {
+        position: relative;
+        border: 1px solid #e9edf4 !important;
+        border-radius: 16px !important;
+        background: #ffffff;
+        transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+    }
+    .brand-card:hover {
+        transform: translateY(-4px);
+        border-color: #ff5a00 !important;
+        box-shadow: 0 14px 30px rgba(15, 23, 42, 0.08) !important;
+    }
+    .brand-card-actions {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 3;
+    }
+    .brand-dots-btn {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid #e5e7eb;
+        color: #475569;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.16s ease;
+    }
+    .brand-dots-btn:hover {
+        background: #ff5a00;
+        border-color: #ff5a00;
+        color: #fff;
+    }
+    .brand-logo-stage {
+        height: 112px;
+        background: linear-gradient(180deg, #fbfcfe 0%, #f4f6fa 100%);
+        border: 1px solid #eef1f6;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 14px 22px;
+        margin-bottom: 14px;
+    }
+    .brand-logo-img {
+        max-width: 100%;
+        max-height: 80px;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        transition: transform 0.22s ease;
+    }
+    .brand-card:hover .brand-logo-img {
+        transform: scale(1.06);
+    }
+    .brand-type-pill {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #64748b;
+        background: #f1f5f9;
+        padding: 2px 10px;
+        border-radius: 999px;
+    }
+    .brand-stats-pill {
+        background: #f8fafc;
+        border: 1px solid #edf2f7;
+        border-radius: 12px;
+        padding: 10px 8px;
+    }
+    .brand-stat-num {
+        font-size: 16px;
+        font-weight: 800;
+        line-height: 1.15;
+    }
+    .brand-stat-lbl {
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #64748b;
+        margin-top: 2px;
+    }
+    .brand-view-btn {
+        border-radius: 10px !important;
+        font-weight: 600;
+        padding: 9px 14px;
+    }
     #brandCropModal .modal-body { max-height: 60vh; overflow: hidden; }
 </style>
 @endpush
@@ -1323,7 +1739,8 @@ function loadModels(brandId) {
     currentLevel = 'models';
     currentBrandId = brandId;
     
-    fetch(`/brands/${brandId}/models`, {
+    const yq = (window.currentSelectedYear && window.currentSelectedYear !== 'all') ? `?year=${encodeURIComponent(window.currentSelectedYear)}` : '';
+    fetch(`/brands/${brandId}/models${yq}`, {
         method: 'GET',
         headers: {
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
@@ -1342,10 +1759,15 @@ function loadModels(brandId) {
                 let html = '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="showAddModal(\'model\', ' + brandId + ')"><i class="ti ti-plus me-2"></i>{{ __("Ajouter un modèle") }}</button></div>';
                 html += '<div class="list-group">';
                 data.models.forEach(model => {
+                    const modelImgSrc = model.categorie_img
+                        ? `{{ $category_img_base }}/${model.categorie_img}`
+                        : `{{ $default_brand_fallback }}`;
                     html += `
                         <div class="list-group-item d-flex justify-content-between align-items-center">
                             <div class="d-flex align-items-center">
-                                <i class="ti ti-package me-2 text-primary"></i>
+                                <img src="${modelImgSrc}" alt="${model.name}"
+                                     onerror="this.onerror=null;this.src='{{ $default_brand_fallback }}';"
+                                     style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px;">
                                 <div>
                                     <h6 class="mb-0">${model.name}</h6>
                                     <small class="text-muted">{{ __('Modèle') }}</small>
@@ -1379,6 +1801,7 @@ function loadModels(brandId) {
                 });
                 html += '</div>';
                 container.innerHTML = html;
+                paginateHierarchyList('models-level', 10);
             } else {
                 container.innerHTML = `
                     <div class="text-center py-5">
@@ -1411,7 +1834,8 @@ function loadFamilies(modelId) {
     currentLevel = 'families';
     currentModelId = modelId;
     
-    fetch(`/models/${modelId}/families`, {
+    const yq = (window.currentSelectedYear && window.currentSelectedYear !== 'all') ? `?year=${encodeURIComponent(window.currentSelectedYear)}` : '';
+    fetch(`/models/${modelId}/families${yq}`, {
         method: 'GET',
         headers: {
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
@@ -1431,21 +1855,14 @@ function loadFamilies(modelId) {
                         <div class="list-group-item">
                             <div class="d-flex justify-content-between align-items-center">
                                 <div class="d-flex align-items-center">
-                                    ${family.image ? 
-                                        (() => {
-                                            const imagePath = `{{ rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/') }}/${family.image}`;
-                                            console.log('Family image path:', imagePath);
-                                            console.log('Family image filename:', family.image);
-                                            return `<img src="${imagePath}" alt="${family.name}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px;" onerror="console.error('Image failed to load:', this.src); this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                                            <div class="me-3 bg-success rounded d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; border-radius: 8px; display: none;">
-                                                <i class="ti ti-folders text-white" style="font-size: 24px;"></i>
-                                            </div>`;
-                                        })()
-                                        : 
-                                        `<div class="me-3 bg-success rounded d-flex align-items-center justify-content-center" style="width: 50px; height: 50px; border-radius: 8px;">
-                                            <i class="ti ti-folders text-white" style="font-size: 24px;"></i>
-                                        </div>`
-                                    }
+                                    ${(() => {
+                                        const imagePath = family.image
+                                            ? `{{ $family_img_base }}/${family.image}`
+                                            : `{{ $default_brand_fallback }}`;
+                                        return `<img src="${imagePath}" alt="${family.name}"
+                                            style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px;"
+                                            onerror="this.onerror=null;this.src='{{ $default_brand_fallback }}';">`;
+                                    })()}
                                     <div>
                                         <h6 class="mb-0">${family.name}</h6>
                                         <small class="text-muted">{{ __('Famille') }} • {{ __('Quantité') }}: ${family.quantity || 0}</small><br>
@@ -1496,6 +1913,7 @@ function loadFamilies(modelId) {
                 });
                 html += '</div>';
                 container.innerHTML = html;
+                paginateHierarchyList('families-level', 10);
             } else {
                 container.innerHTML = `
                     <div class="text-center py-5">
@@ -1516,7 +1934,8 @@ function loadProducts(familyId) {
     currentLevel = 'products';
     currentFamilyId = familyId;
     
-    fetch(`/families/${familyId}/products`, {
+    const yq = (window.currentSelectedYear && window.currentSelectedYear !== 'all') ? `?year=${encodeURIComponent(window.currentSelectedYear)}` : '';
+    fetch(`/families/${familyId}/products${yq}`, {
         method: 'GET',
         headers: {
             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
@@ -1616,6 +2035,7 @@ function loadProducts(familyId) {
                     </div>
                 `;
                 container.innerHTML = html;
+                paginateHierarchyList('products-level', 15);
             } else {
                 container.innerHTML = `
                     <div class="text-center py-5">
@@ -1718,12 +2138,38 @@ function showAddModal(type, parentId, itemId = null) {
         }
     }
     
+    // Image preview handler (shared for model & family)
+    const DEFAULT_FALLBACK_IMG = `{{ $default_brand_fallback }}`;
+    imageInput.onchange = function(e) {
+        const file = e.target.files[0];
+        const img = imagePreview.querySelector('img');
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                img.src = ev.target.result;
+                imagePreview.style.display = 'block';
+            };
+            reader.readAsDataURL(file);
+        } else {
+            img.src = DEFAULT_FALLBACK_IMG;
+            imagePreview.style.display = 'block';
+        }
+    };
+
     switch(type) {
         case 'model':
             nameField.style.display = 'block';
+            document.getElementById('priceField').style.display = 'none';
             quantityField.style.display = 'none';
-            imageField.style.display = 'none';
+            imageField.style.display = 'block';
             chassisField.style.display = 'none';
+            // Default preview image when empty
+            {
+                const mImg = imagePreview.querySelector('img');
+                mImg.onerror = function() { this.onerror = null; this.src = DEFAULT_FALLBACK_IMG; };
+                mImg.src = DEFAULT_FALLBACK_IMG;
+                imagePreview.style.display = 'block';
+            }
             // Champ référence (par défaut, héritée par les familles)
             document.getElementById('referenceField').style.display = 'block';
             document.getElementById('referenceLabel').textContent = '{{ __("Référence par défaut") }}';
@@ -1742,6 +2188,12 @@ function showAddModal(type, parentId, itemId = null) {
                         if (data.model) {
                             document.getElementById('itemName').value = data.model.name;
                             document.getElementById('itemReference').value = data.model.reference || '';
+                            const img = imagePreview.querySelector('img');
+                            img.onerror = function() { this.onerror = null; this.src = DEFAULT_FALLBACK_IMG; };
+                            img.src = data.model.categorie_img
+                                ? `{{ $category_img_base }}/${data.model.categorie_img}`
+                                : DEFAULT_FALLBACK_IMG;
+                            imagePreview.style.display = 'block';
                         }
                     })
                     .catch(error => {
@@ -1757,6 +2209,13 @@ function showAddModal(type, parentId, itemId = null) {
             quantityField.style.display = 'block';
             imageField.style.display = 'block';
             chassisField.style.display = 'none';
+            // Default preview image when empty
+            {
+                const fImg = imagePreview.querySelector('img');
+                fImg.onerror = function() { this.onerror = null; this.src = DEFAULT_FALLBACK_IMG; };
+                fImg.src = DEFAULT_FALLBACK_IMG;
+                imagePreview.style.display = 'block';
+            }
             // Libellés du champ référence (contexte famille)
             document.getElementById('referenceLabel').textContent = '{{ __("Référence du produit") }}';
             document.getElementById('referenceHelp').textContent = '{{ __("Laissez vide pour hériter de la référence du modèle / de la marque.") }}';
@@ -1779,11 +2238,12 @@ function showAddModal(type, parentId, itemId = null) {
                                 document.getElementById('referenceField').style.display = 'none';
                             }
                             document.getElementById('itemReference').value = data.family.reference || '';
-                            if (data.family.image) {
-                                const img = imagePreview.querySelector('img');
-                                img.src = `{{ rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/') }}/${data.family.image}`;
-                                imagePreview.style.display = 'block';
-                            }
+                            const img = imagePreview.querySelector('img');
+                            img.onerror = function() { this.onerror = null; this.src = DEFAULT_FALLBACK_IMG; };
+                            img.src = data.family.image
+                                ? `{{ $family_img_base }}/${data.family.image}`
+                                : DEFAULT_FALLBACK_IMG;
+                            imagePreview.style.display = 'block';
                         }
                     })
                     .catch(error => {
@@ -1791,19 +2251,6 @@ function showAddModal(type, parentId, itemId = null) {
                         showNotification('{{ __("Erreur lors du chargement de la famille") }}', 'danger');
                     });
             }
-            // Add image preview functionality
-            imageInput.onchange = function(e) {
-                const file = e.target.files[0];
-                if (file) {
-                    const reader = new FileReader();
-                    reader.onload = function(e) {
-                        const img = imagePreview.querySelector('img');
-                        img.src = e.target.result;
-                        imagePreview.style.display = 'block';
-                    };
-                    reader.readAsDataURL(file);
-                }
-            };
             break;
         case 'chassis':
             nameField.style.display = 'none';
@@ -2409,92 +2856,295 @@ function confirmBrandCrop() {
     }, mime, 0.92);
 }
 
-// Load brand statistics
-async function loadBrandStats() {
+// Selected year filter state ('all' | '2026' | 'none')
+window.currentSelectedYear = 'all';
+
+function selectStockYear(year) {
+    window.currentSelectedYear = year || 'all';
+    const yrSel = document.getElementById('filterYear');
+    if (yrSel && yrSel.value !== window.currentSelectedYear) {
+        yrSel.value = window.currentSelectedYear;
+    }
+    loadBrandStats(window.currentSelectedYear);
+
+    // If user is currently drilled into a sub-level, refresh it for that year
+    if (currentLevel === 'models' && currentBrandId) {
+        loadModels(currentBrandId);
+    } else if (currentLevel === 'families' && currentModelId) {
+        loadFamilies(currentModelId);
+    } else if (currentLevel === 'products' && currentFamilyId) {
+        loadProducts(currentFamilyId);
+    }
+}
+
+function renderYearControls(byYear, selectedYear) {
+    const yrSel   = document.getElementById('filterYear');
+    const pillsEl = document.getElementById('yearQuickPills');
+    const tbody   = document.getElementById('groupByYearTbody');
+
+    const totalAllStock = (byYear || []).reduce((acc, r) => acc + (r.stock || 0), 0);
+
+    if (yrSel) {
+        let opts = `<option value="all" ${selectedYear === 'all' ? 'selected' : ''}>{{ __('Toutes les années') }} (${totalAllStock})</option>`;
+        (byYear || []).forEach(r => {
+            const lbl = r.year === 'none' ? '{{ __("Sans date") }}' : r.year;
+            opts += `<option value="${r.year}" ${selectedYear === r.year ? 'selected' : ''}>${lbl} (${r.stock})</option>`;
+        });
+        yrSel.innerHTML = opts;
+    }
+
+    if (pillsEl) {
+        let html = `<span class="small text-muted me-1"><i class="ti ti-calendar me-1"></i>{{ __('Année') }} :</span>`;
+        html += `<button type="button" class="btn btn-sm py-0 px-2 ${selectedYear === 'all' ? 'btn-primary' : 'btn-outline-secondary'}" onclick="selectStockYear('all')">{{ __('Toutes') }} (${totalAllStock})</button>`;
+        (byYear || []).forEach(r => {
+            const lbl = r.year === 'none' ? '{{ __("Sans date") }}' : r.year;
+            html += `<button type="button" class="btn btn-sm py-0 px-2 ${selectedYear === r.year ? 'btn-primary' : 'btn-outline-primary'}" onclick="selectStockYear('${r.year}')">${lbl} <span class="badge ${selectedYear === r.year ? 'bg-white text-primary' : 'bg-primary text-white'} ms-1">${r.stock}</span></button>`;
+        });
+        pillsEl.innerHTML = html;
+    }
+
+    if (tbody) {
+        if (!byYear || byYear.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-3">{{ __('Aucune donnée de stock disponible.') }}</td></tr>`;
+        } else {
+            tbody.innerHTML = byYear.map(r => {
+                const lbl = r.year === 'none' ? '{{ __("Sans date") }}' : r.year;
+                const isAct = selectedYear === r.year;
+                return `
+                    <tr class="${isAct ? 'table-primary' : ''}">
+                        <td class="ps-3 fw-bold"><i class="ti ti-calendar me-1 text-primary"></i>${lbl}</td>
+                        <td class="text-center"><span class="badge bg-warning text-dark px-2">${r.stock}</span></td>
+                        <td class="text-center text-success fw-semibold">${r.showroom}</td>
+                        <td class="text-center text-secondary fw-semibold">${r.depot}</td>
+                        <td class="text-center fw-semibold">${r.brands}</td>
+                        <td class="text-center fw-semibold">${r.models}</td>
+                        <td class="text-center fw-semibold">${r.families}</td>
+                        <td class="text-end pe-3">
+                            <button type="button" class="btn btn-sm ${isAct ? 'btn-secondary' : 'btn-outline-primary'} py-0 px-2"
+                                    onclick="selectStockYear('${isAct ? 'all' : r.year}')">
+                                ${isAct ? '{{ __("Réinitialiser") }}' : '{{ __("Filtrer") }}'}
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    }
+}
+
+// Load brand statistics (supports optional year filter)
+async function loadBrandStats(year = null) {
     try {
-        const response = await fetch('{{ route('api.brand.stats') }}', {
+        const yr = year !== null ? year : (window.currentSelectedYear || 'all');
+        const url = '{{ route('api.brand.stats') }}' + (yr && yr !== 'all' ? `?year=${encodeURIComponent(yr)}` : '');
+        const response = await fetch(url, {
             headers: { 'Accept': 'application/json' }
         });
         const stats = await response.json();
+
+        renderYearControls(stats.by_year || [], stats.selected_year || 'all');
         
         // Update global stats
-        document.getElementById('total-models').textContent = stats.total_models || 0;
-        document.getElementById('total-families').textContent = stats.total_families || 0;
-        document.getElementById('total-stock').textContent = stats.total_stock || 0;
+        const tBrands   = stats.total_brands ?? {{ $brands->count() }};
+        const tModels   = stats.total_models || 0;
+        const tFamilies = stats.total_families || 0;
+        const tStock    = stats.total_stock || 0;
+
+        if (document.getElementById('total-brands')) document.getElementById('total-brands').textContent = tBrands;
+        document.getElementById('total-models').textContent = tModels;
+        document.getElementById('total-families').textContent = tFamilies;
+        document.getElementById('total-stock').textContent = tStock;
+        if (document.getElementById('total-showroom')) document.getElementById('total-showroom').textContent = stats.total_showroom || 0;
+        if (document.getElementById('total-depot')) document.getElementById('total-depot').textContent = stats.total_depot || 0;
+
+        if (document.getElementById('chain-brands')) document.getElementById('chain-brands').textContent = tBrands;
+        if (document.getElementById('chain-models')) document.getElementById('chain-models').textContent = tModels;
+        if (document.getElementById('chain-families')) document.getElementById('chain-families').textContent = tFamilies;
+        if (document.getElementById('chain-stock')) document.getElementById('chain-stock').textContent = tStock;
         
-        // Update individual brand stats
+        // Update individual brand stats (Modèle → Famille → Châssis / REF)
         if (stats.brands) {
             stats.brands.forEach(brand => {
-                const modelsEl = document.getElementById(`brand-models-${brand.id}`);
-                const stockEl = document.getElementById(`brand-stock-${brand.id}`);
+                const modelsEl   = document.getElementById(`brand-models-${brand.id}`);
+                const familiesEl = document.getElementById(`brand-families-${brand.id}`);
+                const stockEl    = document.getElementById(`brand-stock-${brand.id}`);
                 if (modelsEl) modelsEl.textContent = brand.models_count || 0;
+                if (familiesEl) familiesEl.textContent = brand.families_count || 0;
                 if (stockEl) stockEl.textContent = brand.total_stock || 0;
             });
+        }
+        if (typeof window.applyBrandsFilterAndPagination === 'function') {
+            window.applyBrandsFilterAndPagination(false);
         }
     } catch (error) {
         console.error('Error loading brand stats:', error);
     }
 }
 
-// Search and filter functionality
+// Shared col-12 pagination renderer (Bootstrap pagination-sm + range + per-page)
+function buildPaginationBarHtml(totalItems, currentPage, perPage, pageOptions) {
+    const effectivePerPage = perPage === 'all' ? Math.max(1, totalItems) : parseInt(perPage, 10);
+    const totalPages = Math.max(1, Math.ceil(totalItems / effectivePerPage));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    const startIdx = totalItems === 0 ? 0 : ((safePage - 1) * effectivePerPage) + 1;
+    const endIdx = Math.min(totalItems, safePage * effectivePerPage);
+
+    let pagesHtml = '';
+    pagesHtml += `<li class="page-item ${safePage <= 1 ? 'disabled' : ''}">
+        <a class="page-link" href="#" data-page="${safePage - 1}" aria-label="Previous">&laquo;</a>
+    </li>`;
+
+    const maxButtons = 5;
+    let startPage = Math.max(1, safePage - Math.floor(maxButtons / 2));
+    let endPage = Math.min(totalPages, startPage + maxButtons - 1);
+    if (endPage - startPage + 1 < maxButtons) {
+        startPage = Math.max(1, endPage - maxButtons + 1);
+    }
+
+    if (startPage > 1) {
+        pagesHtml += `<li class="page-item"><a class="page-link" href="#" data-page="1">1</a></li>`;
+        if (startPage > 2) pagesHtml += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
+    }
+    for (let p = startPage; p <= endPage; p++) {
+        pagesHtml += `<li class="page-item ${p === safePage ? 'active' : ''}">
+            <a class="page-link" href="#" data-page="${p}">${p}</a>
+        </li>`;
+    }
+    if (endPage < totalPages) {
+        if (endPage < totalPages - 1) pagesHtml += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
+        pagesHtml += `<li class="page-item"><a class="page-link" href="#" data-page="${totalPages}">${totalPages}</a></li>`;
+    }
+
+    pagesHtml += `<li class="page-item ${safePage >= totalPages ? 'disabled' : ''}">
+        <a class="page-link" href="#" data-page="${safePage + 1}" aria-label="Next">&raquo;</a>
+    </li>`;
+
+    const optsHtml = pageOptions.map(opt => {
+        const val = opt === 'all' ? 'all' : String(opt);
+        const lbl = opt === 'all' ? '{{ __("Tout") }}' : `${opt} / {{ __("page") }}`;
+        return `<option value="${val}" ${String(perPage) === val ? 'selected' : ''}>${lbl}</option>`;
+    }).join('');
+
+    return `
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 border-top">
+            <div class="small text-muted">
+                {{ __('Affichage') }} <strong>${startIdx}</strong>–<strong>${endIdx}</strong> {{ __('sur') }} <strong>${totalItems}</strong>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <select class="form-select form-select-sm pagination-per-page" style="width: auto; min-width: 110px;">
+                    ${optsHtml}
+                </select>
+                <nav aria-label="Pagination">
+                    <ul class="pagination pagination-sm mb-0">
+                        ${pagesHtml}
+                    </ul>
+                </nav>
+            </div>
+        </div>
+    `;
+}
+
+// Reusable col-12 pagination for Modèles, Familles, and Produits/Châssis lists
+function paginateHierarchyList(containerId, defaultPerPage = 10) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const listGroup = container.querySelector('.list-group');
+    if (!listGroup) return;
+
+    const items = Array.from(listGroup.children).filter(el => el.classList.contains('list-group-item'));
+    if (items.length === 0) return;
+
+    let currentPage = 1;
+    let perPage = defaultPerPage;
+
+    const barWrap = document.createElement('div');
+    barWrap.className = 'row mt-3';
+    barWrap.innerHTML = '<div class="col-12 list-pagination-bar"></div>';
+    listGroup.insertAdjacentElement('afterend', barWrap);
+    const barCol = barWrap.querySelector('.list-pagination-bar');
+
+    function render() {
+        const effPerPage = perPage === 'all' ? items.length : parseInt(perPage, 10);
+        const totalPages = Math.max(1, Math.ceil(items.length / effPerPage));
+        if (currentPage > totalPages) currentPage = totalPages;
+        const start = (currentPage - 1) * effPerPage;
+        const end = start + effPerPage;
+
+        items.forEach((item, idx) => {
+            item.style.display = (idx >= start && idx < end) ? '' : 'none';
+        });
+
+        barCol.innerHTML = buildPaginationBarHtml(items.length, currentPage, perPage, [10, 20, 50, 'all']);
+        barCol.querySelectorAll('.page-link[data-page]').forEach(link => {
+            link.addEventListener('click', function(e) {
+                e.preventDefault();
+                const target = parseInt(this.dataset.page, 10);
+                if (!isNaN(target) && target >= 1 && target <= totalPages) {
+                    currentPage = target;
+                    render();
+                }
+            });
+        });
+        const sel = barCol.querySelector('.pagination-per-page');
+        if (sel) {
+            sel.addEventListener('change', function() {
+                perPage = this.value === 'all' ? 'all' : parseInt(this.value, 10);
+                currentPage = 1;
+                render();
+            });
+        }
+    }
+
+    render();
+}
+
+// Search, filter, sort & col-12 pagination for Marques grid
 function setupSearchAndFilters() {
     const searchInput = document.getElementById('quickSearch');
     const filterSelect = document.getElementById('filterType');
     const sortSelect = document.getElementById('sortBy');
-    
-    function filterAndSort() {
-        const searchTerm = searchInput.value.toLowerCase();
-        const filterType = filterSelect.value;
-        const sortBy = sortSelect.value;
-        
-        const brandCards = document.querySelectorAll('.brand-card');
-        const brandsGrid = document.getElementById('brands-grid');
-        
-        // Convert NodeList to array for sorting
-        const brandsArray = Array.from(brandCards).map(card => {
+    const brandsGrid = document.getElementById('brands-grid');
+    const paginationBar = document.getElementById('brands-pagination-bar');
+    if (!brandsGrid) return;
+
+    // Cache original column wrappers once so filtering never loses cards or breaks grid columns
+    const allBrandCols = Array.from(brandsGrid.children).filter(el => el.querySelector('.brand-card'));
+    let currentPage = 1;
+    let perPage = 8;
+
+    function filterAndSort(resetPage = true) {
+        if (resetPage) currentPage = 1;
+        const searchTerm = (searchInput ? searchInput.value : '').toLowerCase().trim();
+        const filterType = filterSelect ? filterSelect.value : 'all';
+        const sortBy = sortSelect ? sortSelect.value : 'name';
+
+        const brandsArray = allBrandCols.map(col => {
+            const card = col.querySelector('.brand-card');
             const brandId = card.dataset.brandId;
-            const name = card.querySelector('.card-title').textContent.toLowerCase();
-            const models = parseInt(card.querySelector('[id^="brand-models-"]').textContent) || 0;
-            const stock = parseInt(card.querySelector('[id^="brand-stock-"]').textContent) || 0;
-            
-            return { card, brandId, name, models, stock };
+            const name = (card.querySelector('.card-title')?.textContent || '').toLowerCase();
+            const models = parseInt(card.querySelector('[id^="brand-models-"]')?.textContent) || 0;
+            const stock = parseInt(card.querySelector('[id^="brand-stock-"]')?.textContent) || 0;
+            return { col, card, brandId, name, models, stock };
         });
-        
-        // Filter
+
         let filtered = brandsArray.filter(brand => {
             const matchesSearch = brand.name.includes(searchTerm);
-            
-            if (filterType === 'with-stock') {
-                return matchesSearch && brand.stock > 0;
-            } else if (filterType === 'without-stock') {
-                return matchesSearch && brand.stock === 0;
-            }
+            if (filterType === 'with-stock') return matchesSearch && brand.stock > 0;
+            if (filterType === 'without-stock') return matchesSearch && brand.stock === 0;
             return matchesSearch;
         });
-        
-        // Sort
+
         filtered.sort((a, b) => {
             switch (sortBy) {
-                case 'name':
-                    return a.name.localeCompare(b.name);
-                case 'name-desc':
-                    return b.name.localeCompare(a.name);
-                case 'stock':
-                    return a.stock - b.stock;
-                case 'stock-desc':
-                    return b.stock - a.stock;
-                default:
-                    return 0;
+                case 'name': return a.name.localeCompare(b.name);
+                case 'name-desc': return b.name.localeCompare(a.name);
+                case 'stock': return a.stock - b.stock;
+                case 'stock-desc': return b.stock - a.stock;
+                default: return 0;
             }
         });
-        
-        // Re-render
+
         brandsGrid.innerHTML = '';
-        filtered.forEach(brand => {
-            brandsGrid.appendChild(brand.card);
-        });
-        
-        // Show empty state if no results
         if (filtered.length === 0) {
             brandsGrid.innerHTML = `
                 <div class="col-12">
@@ -2505,12 +3155,48 @@ function setupSearchAndFilters() {
                     </div>
                 </div>
             `;
+            if (paginationBar) paginationBar.innerHTML = '';
+            return;
+        }
+
+        const effPerPage = perPage === 'all' ? filtered.length : parseInt(perPage, 10);
+        const totalPages = Math.max(1, Math.ceil(filtered.length / effPerPage));
+        if (currentPage > totalPages) currentPage = totalPages;
+
+        const start = (currentPage - 1) * effPerPage;
+        const pageItems = filtered.slice(start, start + effPerPage);
+        pageItems.forEach(brand => brandsGrid.appendChild(brand.col));
+
+        if (paginationBar) {
+            paginationBar.innerHTML = buildPaginationBarHtml(filtered.length, currentPage, perPage, [8, 12, 24, 'all']);
+            paginationBar.querySelectorAll('.page-link[data-page]').forEach(link => {
+                link.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    const target = parseInt(this.dataset.page, 10);
+                    if (!isNaN(target) && target >= 1 && target <= totalPages) {
+                        currentPage = target;
+                        filterAndSort(false);
+                    }
+                });
+            });
+            const sel = paginationBar.querySelector('.pagination-per-page');
+            if (sel) {
+                sel.addEventListener('change', function() {
+                    perPage = this.value === 'all' ? 'all' : parseInt(this.value, 10);
+                    currentPage = 1;
+                    filterAndSort(false);
+                });
+            }
         }
     }
-    
-    searchInput.addEventListener('input', filterAndSort);
-    filterSelect.addEventListener('change', filterAndSort);
-    sortSelect.addEventListener('change', filterAndSort);
+
+    window.applyBrandsFilterAndPagination = filterAndSort;
+    if (searchInput) searchInput.addEventListener('input', () => filterAndSort(true));
+    if (filterSelect) filterSelect.addEventListener('change', () => filterAndSort(true));
+    if (sortSelect) sortSelect.addEventListener('change', () => filterAndSort(true));
+
+    // Initial paginated render
+    filterAndSort(true);
 }
 
 // Initialize on page load
@@ -2535,6 +3221,23 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Setup search and filters
     setupSearchAndFilters();
+
+    // Year dropdown & Group-by-Year toggle
+    const filterYearEl = document.getElementById('filterYear');
+    if (filterYearEl) {
+        filterYearEl.addEventListener('change', function() {
+            selectStockYear(this.value);
+        });
+    }
+    const groupByYearBtn = document.getElementById('toggleGroupByYearBtn');
+    const groupByYearPanel = document.getElementById('groupByYearPanel');
+    if (groupByYearBtn && groupByYearPanel) {
+        groupByYearBtn.addEventListener('click', function() {
+            groupByYearPanel.classList.toggle('d-none');
+            this.classList.toggle('btn-primary', !groupByYearPanel.classList.contains('d-none'));
+            this.classList.toggle('btn-outline-primary', groupByYearPanel.classList.contains('d-none'));
+        });
+    }
 
     // Print template card selection highlight
     function refreshPrintCards() {

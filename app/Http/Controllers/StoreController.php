@@ -111,19 +111,14 @@ public function storeSlug($slug)
         visitor()->visit($store);
     }
 
-    // Set language session
-    if (isset($store->lang)) {
-        $lang = session()->get('lang');
-        if (!isset($lang)) {
-            session(['lang' => $store->lang]);
-            $storelang = session()->get('lang');
-            \App::setLocale(isset($storelang) ? $storelang : 'en');
-        } else {
-            session(['lang' => $lang]);
-            $storelang = session()->get('lang');
-            \App::setLocale(isset($storelang) ? $storelang : 'en');
-        }
+    // Set language session (supports ?lang=fr|en|ar switcher, defaulting to /settings store->lang)
+    $reqLang = request()->query('lang');
+    if ($reqLang && in_array(strtolower($reqLang), ['fr', 'en', 'ar'], true)) {
+        session(['lang' => strtolower($reqLang)]);
     }
+    $resolvedLang = \App\Services\MobinardoThemeContent::normalizeLang(session('lang', $store->lang ?: 'fr'));
+    session(['lang' => $resolvedLang]);
+    \App::setLocale($resolvedLang);
     session(['slug' => $slug]);
 
     $userstore = UserStore::where('store_id', $store->id)->first();
@@ -206,6 +201,10 @@ public function motoCatalog(Request $request, $slug)
     if (!$store) {
         return abort(404, 'Store not found');
     }
+    if ($request->filled('lang') && in_array(strtolower($request->query('lang')), ['fr', 'en', 'ar'], true)) {
+        session(['lang' => strtolower($request->query('lang'))]);
+    }
+    \App::setLocale(\App\Services\MobinardoThemeContent::normalizeLang(session('lang', $store->lang ?: 'fr')));
 
     $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
     $variantRelations = $hasMotoTable
@@ -259,6 +258,10 @@ public function brandView(Request $request, $slug, $brandId)
     if (!$store) {
         return abort(404, 'Store not found');
     }
+    if ($request->filled('lang') && in_array(strtolower($request->query('lang')), ['fr', 'en', 'ar'], true)) {
+        session(['lang' => strtolower($request->query('lang'))]);
+    }
+    \App::setLocale(\App\Services\MobinardoThemeContent::normalizeLang(session('lang', $store->lang ?: 'fr')));
 
     $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
     $variantRelations = $hasMotoTable
@@ -317,6 +320,10 @@ public function modelView(Request $request, $slug, $modelId)
     if (!$store) {
         return abort(404, 'Store not found');
     }
+    if ($request->filled('lang') && in_array(strtolower($request->query('lang')), ['fr', 'en', 'ar'], true)) {
+        session(['lang' => strtolower($request->query('lang'))]);
+    }
+    \App::setLocale(\App\Services\MobinardoThemeContent::normalizeLang(session('lang', $store->lang ?: 'fr')));
 
     $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
     $variantRelations = $hasMotoTable
@@ -358,6 +365,11 @@ public function motoDetail($slug, $variantId)
     if (!$store) {
         return abort(404, 'Store not found');
     }
+    $reqLang = request()->query('lang');
+    if ($reqLang && in_array(strtolower($reqLang), ['fr', 'en', 'ar'], true)) {
+        session(['lang' => strtolower($reqLang)]);
+    }
+    \App::setLocale(\App\Services\MobinardoThemeContent::normalizeLang(session('lang', $store->lang ?: 'fr')));
 
     $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
     $relations = $hasMotoTable
@@ -4079,21 +4091,51 @@ public function motoDetail($slug, $variantId)
         if(\Auth::user()->can('Edit Themes')){
             $store = Store::where('slug', $slug)->first();
             if(!empty($store)){
-                $getStoreThemeSetting = Utility::getStoreThemeSetting($store->id, $theme);
-                $getStoreThemeSetting1 = [];
+                $defaultLang = \App\Services\MobinardoThemeContent::normalizeLang($store->lang ?: 'fr');
+                $baseLang    = \App\Services\MobinardoThemeContent::normalizeLang(\Auth::user()->lang ?: $defaultLang);
+                $editLang    = \App\Services\MobinardoThemeContent::normalizeLang(request()->query('edit_lang', $defaultLang));
 
-                if(!empty($getStoreThemeSetting['dashboard'])) {
-                    $getStoreThemeSetting = json_decode($getStoreThemeSetting['dashboard'], true);
-                    $getStoreThemeSetting1 = Utility::getStoreThemeSetting($store->id, $theme);
+                $allThemeRows = Utility::getStoreThemeSetting($store->id, $theme);
+                $getStoreThemeSetting1 = $allThemeRows;
+                $getStoreThemeSetting = [];
+
+                $langDashKey = 'dashboard_' . $editLang;
+                if (!empty($allThemeRows[$langDashKey])) {
+                    $getStoreThemeSetting = json_decode($allThemeRows[$langDashKey], true);
+                } elseif ($editLang === $defaultLang && !empty($allThemeRows['dashboard'])) {
+                    $getStoreThemeSetting = json_decode($allThemeRows['dashboard'], true);
                 }
-
 
                 if (empty($getStoreThemeSetting)) {
-                    $path = storage_path()."/uploads/" . $store->theme_dir . "/" . $store->theme_dir . ".json" ;
-
-                    $getStoreThemeSetting = json_decode(file_get_contents($path), true);
+                    $path = storage_path() . "/uploads/" . $store->theme_dir . "/" . $store->theme_dir . ".json";
+                    $getStoreThemeSetting = file_exists($path) ? json_decode(file_get_contents($path), true) : [];
                 }
-                return view('settings.edit_theme', compact('store', 'theme', 'getStoreThemeSetting','getStoreThemeSetting1'));
+
+                if (is_array($getStoreThemeSetting) && $theme === 'theme10') {
+                    $getStoreThemeSetting = \App\Services\MobinardoThemeContent::hydrateThemeJson($getStoreThemeSetting, $editLang);
+                }
+
+                // Keep Home-Footer-1 -> Footer Logo aligned with /settings (Paramètres de marque -> Lumière du logo)
+                $brandLightRow = \DB::table('settings')->where('name', 'company_logo_light')->where('store_id', $store->id)->orderByDesc('id')->first()
+                    ?: \DB::table('settings')->where('name', 'company_logo_light')->orderByDesc('id')->first();
+                $brandLightFile = (!empty($brandLightRow->value) && file_exists(public_path('storage/uploads/logo/' . $brandLightRow->value)))
+                    ? $brandLightRow->value
+                    : 'logo-light.png';
+                if (is_array($getStoreThemeSetting)) {
+                    foreach ($getStoreThemeSetting as $sk => $sec) {
+                        if (!empty($sec['inner-list']) && is_array($sec['inner-list'])) {
+                            foreach ($sec['inner-list'] as $ik => $fld) {
+                                if (($fld['field_slug'] ?? '') === 'homepage-footer-logo') {
+                                    $curVal = $fld['field_default_text'] ?? '';
+                                    if ($curVal === '' || $curVal === 'theme10/header/footer10.png' || !file_exists(public_path('storage/uploads/' . $curVal))) {
+                                        $getStoreThemeSetting[$sk]['inner-list'][$ik]['field_default_text'] = 'logo/' . $brandLightFile;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return view('settings.edit_theme', compact('store', 'theme', 'getStoreThemeSetting', 'getStoreThemeSetting1', 'editLang', 'baseLang', 'defaultLang'));
             }else{
                 return redirect()->back()->with('error', __('Store not found.'));
             }
@@ -4279,6 +4321,24 @@ public function motoDetail($slug, $variantId)
                                 $post['Bckground Image'] = $fileNameToStore;
                                 $headerImage = $store->theme_dir . '/header/' . $post['Bckground Image'];
                                 $json[$key]['inner-list'][$IN_key]['field_default_text'] = $headerImage;
+
+                                // 2-way sync: uploading Footer Logo in theme10 also updates /settings (company_logo_light)
+                                if (($js['field_slug'] ?? '') === 'homepage-footer-logo') {
+                                    $srcFile = public_path('storage/uploads/' . $headerImage);
+                                    $logoDir = public_path('storage/uploads/logo');
+                                    if (file_exists($srcFile)) {
+                                        if (!is_dir($logoDir)) {
+                                            @mkdir($logoDir, 0775, true);
+                                        }
+                                        $syncedName = time() . 'logo-light.' . $extension;
+                                        @copy($srcFile, $logoDir . '/' . $syncedName);
+                                        $json[$key]['inner-list'][$IN_key]['field_default_text'] = 'logo/' . $syncedName;
+                                        \DB::insert(
+                                            'insert into settings (`value`, `name`, `created_by`, `store_id`) values (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)',
+                                            [$syncedName, 'company_logo_light', Auth::user()->creatorId(), $store->id]
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -4289,21 +4349,39 @@ public function motoDetail($slug, $variantId)
 
         $json = json_encode($json);
         $store = Store::where('slug', $slug)->where('created_by', Auth::user()->creatorId())->first();
-        $arr = [
-            'name' => 'dashboard',
-            'value' => $json,
-            'type' => null,
-            'store_id' => $store->id,
-            'theme_name' => $store->theme_dir,
-            'created_by' => Auth::user()->creatorId(),
-        ];
+        $defaultLang = \App\Services\MobinardoThemeContent::normalizeLang($store->lang ?: 'fr');
+        $editLang    = \App\Services\MobinardoThemeContent::normalizeLang($request->input('edit_lang', $defaultLang));
 
         if (!empty($json)) {
+            // Always save language-specific dashboard (dashboard_fr / dashboard_en / dashboard_ar)
             StoreThemeSettings::updateOrCreate([
-                'name' => 'dashboard',
-                'store_id' => $store->id,
+                'name'       => 'dashboard_' . $editLang,
+                'store_id'   => $store->id,
                 'theme_name' => $store->theme_dir,
-            ], $arr);
+            ], [
+                'name'       => 'dashboard_' . $editLang,
+                'value'      => $json,
+                'type'       => null,
+                'store_id'   => $store->id,
+                'theme_name' => $store->theme_dir,
+                'created_by' => Auth::user()->creatorId(),
+            ]);
+
+            // Also keep base `dashboard` synced when editing the store's default language
+            if ($editLang === $defaultLang) {
+                StoreThemeSettings::updateOrCreate([
+                    'name'       => 'dashboard',
+                    'store_id'   => $store->id,
+                    'theme_name' => $store->theme_dir,
+                ], [
+                    'name'       => 'dashboard',
+                    'value'      => $json,
+                    'type'       => null,
+                    'store_id'   => $store->id,
+                    'theme_name' => $store->theme_dir,
+                    'created_by' => Auth::user()->creatorId(),
+                ]);
+            }
         }
 
         $post = [];
@@ -4343,16 +4421,25 @@ public function motoDetail($slug, $variantId)
             $post['enable_top_bar'] = 'off';
         }
 
-        // Theme10 Hero Video, WhatsApp & Brand Stats settings
+        // Theme10 Hero Video, WhatsApp & Brand Stats settings (with per-language labels)
         if ($theme == 'theme10') {
             $post['enable_hero_video']  = ($request->enable_hero_video == 'on') ? 'on' : 'off';
             $post['hero_video_url']     = trim((string) $request->input('hero_video_url', ''));
             $post['store_whatsapp']     = trim((string) $request->input('store_whatsapp', ''));
             $post['enable_brand_stats'] = ($request->enable_brand_stats == 'on') ? 'on' : 'off';
 
+            if (!empty($post['top_bar_title'])) {
+                $post['top_bar_title_' . $editLang] = $post['top_bar_title'];
+            }
+
             for ($si = 1; $si <= 4; $si++) {
-                $post['stat_' . $si . '_val'] = trim((string) $request->input('stat_' . $si . '_val', ''));
-                $post['stat_' . $si . '_lbl'] = trim((string) $request->input('stat_' . $si . '_lbl', ''));
+                $val = trim((string) $request->input('stat_' . $si . '_val', ''));
+                $lbl = trim((string) $request->input('stat_' . $si . '_lbl', ''));
+                $post['stat_' . $si . '_val'] = $val;
+                $post['stat_' . $si . '_lbl_' . $editLang] = $lbl;
+                if ($editLang === $defaultLang) {
+                    $post['stat_' . $si . '_lbl'] = $lbl;
+                }
             }
 
             if ($request->boolean('remove_hero_video_file')) {
@@ -4393,6 +4480,49 @@ public function motoDetail($slug, $variantId)
         }
 
         return redirect()->back()->with('success', __('Successfully Saved!'). ((isset($result) && $result!=1) ? '<br> <span class="text-danger">' . $result . '</span>' : ''));
+    }
+
+    public function autoTranslateTheme(Request $request, $slug)
+    {
+        try {
+            $store = Store::where('slug', $slug)->firstOrFail();
+            $sourceLang = \App\Services\MobinardoThemeContent::normalizeLang($request->input('source_lang', $store->lang ?: 'fr'));
+            $targetLang = \App\Services\MobinardoThemeContent::normalizeLang($request->input('target_lang', 'en'));
+            $texts      = $request->input('texts', []);
+
+            // If a field matches the saved base language value, pull base language values first
+            $allThemeRows = Utility::getStoreThemeSetting($store->id, $store->theme_dir ?: 'theme10');
+            $baseDashRaw  = $allThemeRows['dashboard_' . $sourceLang] ?? ($allThemeRows['dashboard'] ?? null);
+            $baseDash     = $baseDashRaw ? json_decode($baseDashRaw, true) : [];
+
+            $toTranslate = [];
+            foreach ($texts as $name => $currentVal) {
+                $srcVal = $currentVal;
+                if (preg_match('/^array\[(\d+)\]\[inner-list\]\[(\d+)\]\[field_default_text\]$/', $name, $m)) {
+                    $sIdx = (int) $m[1];
+                    $fIdx = (int) $m[2];
+                    if (isset($baseDash[$sIdx]['inner-list'][$fIdx]['field_default_text']) && trim((string)$baseDash[$sIdx]['inner-list'][$fIdx]['field_default_text']) !== '') {
+                        $srcVal = $baseDash[$sIdx]['inner-list'][$fIdx]['field_default_text'];
+                    }
+                } elseif ($name === 'top_bar_title') {
+                    $srcVal = $allThemeRows['top_bar_title_' . $sourceLang] ?? ($allThemeRows['top_bar_title'] ?? $currentVal);
+                } elseif (preg_match('/^stat_(\d)_lbl$/', $name, $sm)) {
+                    $srcVal = $allThemeRows['stat_' . $sm[1] . '_lbl_' . $sourceLang] ?? ($allThemeRows['stat_' . $sm[1] . '_lbl'] ?? $currentVal);
+                }
+                $toTranslate[$name] = $srcVal;
+            }
+
+            $translated = \App\Services\MobinardoThemeContent::autoTranslateTexts($toTranslate, $sourceLang, $targetLang);
+
+            return response()->json([
+                'success'    => true,
+                'source'     => $sourceLang,
+                'target'     => $targetLang,
+                'translated' => $translated,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
     }
 
     public function brandfileDelete($slug, $theme, $name)

@@ -3,6 +3,140 @@
 @section('breadcrumb')
     <li class="breadcrumb-item"><a href="{{ route('dashboard') }}">{{ __('Maison') }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">{{ __('Commandes') }}</li>
+<!-- Import Orders PIN Modal (CHASSIS_EDIT_PIN) -->
+<div class="modal fade" id="importOrdersPinModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title text-white"><i class="ti ti-lock me-1"></i>{{ __('Code PIN Import') }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">{{ __('Entrez le code PIN administrateur pour accéder à l\'importation des factures.') }}</p>
+                <input type="password" id="importOrdersPinInput" class="form-control form-control-lg text-center" maxlength="16" placeholder="••••" autocomplete="new-password">
+                <div id="importOrdersPinError" class="text-danger small mt-2 d-none"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
+                <button type="button" class="btn btn-primary btn-sm" id="verifyImportPinBtn">
+                    <i class="ti ti-check me-1"></i>{{ __('Déverrouiller') }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Import Invoices Preview & Validation Modal -->
+<div class="modal fade" id="importOrdersModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-light">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0"><i class="ti ti-file-import text-primary me-2"></i>{{ __('Importer des Factures (Excel)') }}</h5>
+                    <small class="text-muted">
+                        {{ __('Dernière facture enregistrée :') }}
+                        <span class="order-num ms-1" id="importLastOrderBadge">{{ $lastOrderNumber ?? '—' }}</span>
+                    </small>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <a href="{{ route('chassis-orders.import.template') }}" class="btn btn-sm btn-outline-primary">
+                        <i class="ti ti-download me-1"></i>{{ __('Télécharger le modèle Excel') }}
+                    </a>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2 px-3 small mb-3">
+                    <strong>{{ __('Format attendu :') }}</strong>
+                    <code>DATE | N° FACT | Nom du client | N° CIN | N° CHÂSSIS | FAMILLE | COULEUR | PRIX</code>
+                    <br>{{ __('Toutes les nouvelles factures sont importées en statut') }} <span class="badge bg-warning text-dark">{{ __('En attente') }}</span> {{ __('pour validation. Les factures déjà présentes sont automatiquement ignorées.') }}
+                </div>
+
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-8">
+                        <label class="form-label fw-semibold small mb-1">{{ __('Fichier Excel / CSV à analyser') }} <span class="text-danger">*</span></label>
+                        <input type="file" id="importOrdersFileInput" class="form-control form-control-sm" accept=".xlsx,.xls,.csv">
+                    </div>
+                    <div class="col-md-4">
+                        <button type="button" class="btn btn-sm btn-primary w-100" id="analyzeImportOrdersBtn">
+                            <i class="ti ti-scan me-1"></i>{{ __('Analyser & Vérifier le fichier') }}
+                        </button>
+                    </div>
+                </div>
+
+                <div id="importPreviewError" class="alert alert-danger py-2 small d-none"></div>
+
+                <div id="importPreviewSection" class="d-none">
+                    {{-- Summary badges --}}
+                    <div class="d-flex flex-wrap gap-2 mb-3" id="importSummaryBadges"></div>
+
+                    {{-- Missing sequence alert --}}
+                    <div id="importMissingSeqAlert" class="alert alert-warning py-2 px-3 small d-none"></div>
+
+                    {{-- Stock conflict (/brands) extra validation banner --}}
+                    <div id="importStockConflictBox" class="alert alert-danger border-danger p-3 small d-none">
+                        <div class="fw-bold mb-1">
+                            <i class="ti ti-alert-triangle me-1"></i>{{ __('ALERTE STOCK (/brands) : Certains N° de châssis existent encore dans le stock !') }}
+                        </div>
+                        <p class="mb-2">{{ __('Ces véhicules apparaissent toujours en stock sur /brands. Choisissez comment traiter ces châssis et confirmez cette validation supplémentaire :') }}</p>
+                        <div class="d-flex flex-wrap gap-3 mb-2">
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="keep_warn" class="form-check-input mt-0" checked>
+                                <span>{{ __('Importer en « En attente » avec alerte (vérification à la validation)') }}</span>
+                            </label>
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="remove_stock" class="form-check-input mt-0">
+                                <span>{{ __('Retirer immédiatement du stock (/brands) à l\'import') }}</span>
+                            </label>
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="skip_stock" class="form-check-input mt-0">
+                                <span>{{ __('Ignorer les factures dont le châssis est encore en stock') }}</span>
+                            </label>
+                        </div>
+                        <div class="form-check border-top pt-2 mt-2">
+                            <input type="checkbox" class="form-check-input" id="importStockAckCheckbox">
+                            <label class="form-check-label fw-bold text-danger" for="importStockAckCheckbox">
+                                {{ __('Je confirme avoir vérifié les N° de châssis déjà présents dans le stock (/brands).') }}
+                            </label>
+                        </div>
+                    </div>
+
+                    {{-- Preview table --}}
+                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                        <table class="table table-sm table-bordered table-hover align-middle mb-0">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width:36px;" class="text-center">
+                                        <input type="checkbox" id="importSelectAllRows" class="form-check-input" checked>
+                                    </th>
+                                    <th style="width:60px;">{{ __('Ligne') }}</th>
+                                    <th style="width:95px;">{{ __('Date') }}</th>
+                                    <th style="width:100px;">{{ __('N° Fact') }}</th>
+                                    <th>{{ __('Client / CIN') }}</th>
+                                    <th>{{ __('N° Châssis') }}</th>
+                                    <th>{{ __('Famille / Couleur') }}</th>
+                                    <th style="width:95px;" class="text-end">{{ __('Prix') }}</th>
+                                    <th>{{ __('Vérification & Alertes') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody id="importPreviewTbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <div class="small text-muted" id="importSelectedCounter"></div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Fermer') }}</button>
+                    <button type="button" class="btn btn-success btn-sm d-none" id="confirmImportOrdersBtn">
+                        <i class="ti ti-check me-1"></i>{{ __('Importer en statut « En attente »') }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 @push('css-page')
 <style>
@@ -344,6 +478,11 @@
                         <ul class="pagination pagination-sm mb-0" id="ordersPagination"></ul>
                     </nav>
                 </div>
+                @if (in_array(Auth::user()->type, ['Owner', 'admin', 'super admin'], true) || Auth::user()->can('Manage Orders') || Auth::user()->can('Create Order'))
+                <button class="btn btn-sm btn-primary" id="openImportOrdersBtn" type="button">
+                    <i class="ti ti-file-import me-1"></i>{{ __('Importer Factures') }}
+                </button>
+                @endif
                 <button class="btn btn-sm btn-success" id="exportFilteredBtn" type="button">
                     <i class="ti ti-file-spreadsheet me-1"></i>{{ __('Exporter') }}
                 </button>
@@ -639,6 +778,140 @@
         </div>
     </div>
 </div>
+<!-- Import Orders PIN Modal (CHASSIS_EDIT_PIN) -->
+<div class="modal fade" id="importOrdersPinModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title text-white"><i class="ti ti-lock me-1"></i>{{ __('Code PIN Import') }}</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">{{ __('Entrez le code PIN administrateur pour accéder à l\'importation des factures.') }}</p>
+                <input type="password" id="importOrdersPinInput" class="form-control form-control-lg text-center" maxlength="16" placeholder="••••" autocomplete="new-password">
+                <div id="importOrdersPinError" class="text-danger small mt-2 d-none"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
+                <button type="button" class="btn btn-primary btn-sm" id="verifyImportPinBtn">
+                    <i class="ti ti-check me-1"></i>{{ __('Déverrouiller') }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Import Invoices Preview & Validation Modal -->
+<div class="modal fade" id="importOrdersModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-light">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0"><i class="ti ti-file-import text-primary me-2"></i>{{ __('Importer des Factures (Excel)') }}</h5>
+                    <small class="text-muted">
+                        {{ __('Dernière facture enregistrée :') }}
+                        <span class="order-num ms-1" id="importLastOrderBadge">{{ $lastOrderNumber ?? '—' }}</span>
+                    </small>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <a href="{{ route('chassis-orders.import.template') }}" class="btn btn-sm btn-outline-primary">
+                        <i class="ti ti-download me-1"></i>{{ __('Télécharger le modèle Excel') }}
+                    </a>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2 px-3 small mb-3">
+                    <strong>{{ __('Format attendu :') }}</strong>
+                    <code>DATE | N° FACT | Nom du client | N° CIN | N° CHÂSSIS | FAMILLE | COULEUR | PRIX</code>
+                    <br>{{ __('Toutes les nouvelles factures sont importées en statut') }} <span class="badge bg-warning text-dark">{{ __('En attente') }}</span> {{ __('pour validation. Les factures déjà présentes sont automatiquement ignorées.') }}
+                </div>
+
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-8">
+                        <label class="form-label fw-semibold small mb-1">{{ __('Fichier Excel / CSV à analyser') }} <span class="text-danger">*</span></label>
+                        <input type="file" id="importOrdersFileInput" class="form-control form-control-sm" accept=".xlsx,.xls,.csv">
+                    </div>
+                    <div class="col-md-4">
+                        <button type="button" class="btn btn-sm btn-primary w-100" id="analyzeImportOrdersBtn">
+                            <i class="ti ti-scan me-1"></i>{{ __('Analyser & Vérifier le fichier') }}
+                        </button>
+                    </div>
+                </div>
+
+                <div id="importPreviewError" class="alert alert-danger py-2 small d-none"></div>
+
+                <div id="importPreviewSection" class="d-none">
+                    {{-- Summary badges --}}
+                    <div class="d-flex flex-wrap gap-2 mb-3" id="importSummaryBadges"></div>
+
+                    {{-- Missing sequence alert --}}
+                    <div id="importMissingSeqAlert" class="alert alert-warning py-2 px-3 small d-none"></div>
+
+                    {{-- Stock conflict (/brands) extra validation banner --}}
+                    <div id="importStockConflictBox" class="alert alert-danger border-danger p-3 small d-none">
+                        <div class="fw-bold mb-1">
+                            <i class="ti ti-alert-triangle me-1"></i>{{ __('ALERTE STOCK (/brands) : Certains N° de châssis existent encore dans le stock !') }}
+                        </div>
+                        <p class="mb-2">{{ __('Ces véhicules apparaissent toujours en stock sur /brands. Choisissez comment traiter ces châssis et confirmez cette validation supplémentaire :') }}</p>
+                        <div class="d-flex flex-wrap gap-3 mb-2">
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="keep_warn" class="form-check-input mt-0" checked>
+                                <span>{{ __('Importer en « En attente » avec alerte (vérification à la validation)') }}</span>
+                            </label>
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="remove_stock" class="form-check-input mt-0">
+                                <span>{{ __('Retirer immédiatement du stock (/brands) à l\'import') }}</span>
+                            </label>
+                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
+                                <input type="radio" name="import_stock_action" value="skip_stock" class="form-check-input mt-0">
+                                <span>{{ __('Ignorer les factures dont le châssis est encore en stock') }}</span>
+                            </label>
+                        </div>
+                        <div class="form-check border-top pt-2 mt-2">
+                            <input type="checkbox" class="form-check-input" id="importStockAckCheckbox">
+                            <label class="form-check-label fw-bold text-danger" for="importStockAckCheckbox">
+                                {{ __('Je confirme avoir vérifié les N° de châssis déjà présents dans le stock (/brands).') }}
+                            </label>
+                        </div>
+                    </div>
+
+                    {{-- Preview table --}}
+                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                        <table class="table table-sm table-bordered table-hover align-middle mb-0">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width:36px;" class="text-center">
+                                        <input type="checkbox" id="importSelectAllRows" class="form-check-input" checked>
+                                    </th>
+                                    <th style="width:60px;">{{ __('Ligne') }}</th>
+                                    <th style="width:95px;">{{ __('Date') }}</th>
+                                    <th style="width:100px;">{{ __('N° Fact') }}</th>
+                                    <th>{{ __('Client / CIN') }}</th>
+                                    <th>{{ __('N° Châssis') }}</th>
+                                    <th>{{ __('Famille / Couleur') }}</th>
+                                    <th style="width:95px;" class="text-end">{{ __('Prix') }}</th>
+                                    <th>{{ __('Vérification & Alertes') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody id="importPreviewTbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <div class="small text-muted" id="importSelectedCounter"></div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Fermer') }}</button>
+                    <button type="button" class="btn btn-success btn-sm d-none" id="confirmImportOrdersBtn">
+                        <i class="ti ti-check me-1"></i>{{ __('Importer en statut « En attente »') }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @push('script-page')
@@ -1166,29 +1439,42 @@
         });
     });
 
-    // Validate Order
+    // Validate Order (with extra confirmation if chassis still exists in /brands stock)
     document.querySelectorAll('.validate-order-btn').forEach(btn => {
         btn.addEventListener('click', function() {
             if (!confirm('{{ __("Êtes-vous sûr de vouloir valider cette commande ?") }}')) return;
             const id = this.dataset.id;
-            
-            fetch(`/chassis-orders/${id}/validate`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                }
-            })
-            .then(r => r.json())
-            .then(data => {
-                if (data.success) {
-                    show_toastr('Success', data.message, 'success');
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    show_toastr('Error', data.message, 'error');
-                }
-            });
+
+            function sendValidate(confirmStockRemove) {
+                fetch(`/chassis-orders/${id}/validate`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken
+                    },
+                    body: JSON.stringify({ confirm_stock_remove: confirmStockRemove })
+                })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success) {
+                        show_toastr('Success', data.message, 'success');
+                        setTimeout(() => location.reload(), 1000);
+                    } else if (data.stock_conflict) {
+                        const list = (data.conflicts || [])
+                            .map(c => `• ${c.chassis_number} (${c.location}${c.path ? ' — ' + c.path : ''})`)
+                            .join('\n');
+                        const msg = `⚠️ ALERTE STOCK (/brands)\n\nLe(s) numéro(s) de châssis suivant(s) existent encore dans le stock :\n${list}\n\nVoulez-vous valider cette facture ET retirer automatiquement ce(s) châssis du stock (/brands) ?`;
+                        if (confirm(msg)) {
+                            sendValidate(true);
+                        }
+                    } else {
+                        show_toastr('Error', data.message, 'error');
+                    }
+                });
+            }
+
+            sendValidate(false);
         });
     });
 
@@ -1404,6 +1690,280 @@
             }
         });
     });
+
+    // ==================== Admin PIN-Protected Excel Invoice Import ====================
+    (function() {
+        const openBtn     = document.getElementById('openImportOrdersBtn');
+        const pinModalEl  = document.getElementById('importOrdersPinModal');
+        const impModalEl  = document.getElementById('importOrdersModal');
+        const pinInput    = document.getElementById('importOrdersPinInput');
+        const pinError    = document.getElementById('importOrdersPinError');
+        const verifyBtn   = document.getElementById('verifyImportPinBtn');
+        const fileInput   = document.getElementById('importOrdersFileInput');
+        const analyzeBtn  = document.getElementById('analyzeImportOrdersBtn');
+        const previewErr  = document.getElementById('importPreviewError');
+        const previewSec  = document.getElementById('importPreviewSection');
+        const badgesEl    = document.getElementById('importSummaryBadges');
+        const missingEl   = document.getElementById('importMissingSeqAlert');
+        const stockBox    = document.getElementById('importStockConflictBox');
+        const stockAck    = document.getElementById('importStockAckCheckbox');
+        const tbody       = document.getElementById('importPreviewTbody');
+        const selectAll   = document.getElementById('importSelectAllRows');
+        const confirmBtn  = document.getElementById('confirmImportOrdersBtn');
+        const counterEl   = document.getElementById('importSelectedCounter');
+        const lastBadge   = document.getElementById('importLastOrderBadge');
+
+        if (!openBtn || !pinModalEl || !impModalEl) return;
+
+        let verifiedImportPin = '';
+        let previewRows = [];
+
+        openBtn.addEventListener('click', function() {
+            pinInput.value = '';
+            pinError.classList.add('d-none');
+            bootstrap.Modal.getOrCreateInstance(pinModalEl).show();
+            setTimeout(() => pinInput.focus(), 250);
+        });
+
+        function submitPinVerify() {
+            const pin = (pinInput.value || '').trim();
+            if (!pin) {
+                pinError.textContent = '{{ __("Veuillez saisir le code PIN.") }}';
+                pinError.classList.remove('d-none');
+                return;
+            }
+            verifyBtn.disabled = true;
+            pinError.classList.add('d-none');
+
+            fetch('{{ route("chassis-orders.import.verify-pin") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({ pin: pin })
+            })
+            .then(r => r.json())
+            .then(data => {
+                verifyBtn.disabled = false;
+                if (data.success) {
+                    verifiedImportPin = pin;
+                    if (data.last_order_number && lastBadge) lastBadge.textContent = data.last_order_number;
+                    bootstrap.Modal.getOrCreateInstance(pinModalEl).hide();
+                    // Reset import modal state
+                    fileInput.value = '';
+                    previewRows = [];
+                    previewSec.classList.add('d-none');
+                    previewErr.classList.add('d-none');
+                    confirmBtn.classList.add('d-none');
+                    counterEl.textContent = '';
+                    bootstrap.Modal.getOrCreateInstance(impModalEl).show();
+                } else {
+                    pinError.textContent = data.message || '{{ __("Code PIN incorrect.") }}';
+                    pinError.classList.remove('d-none');
+                }
+            })
+            .catch(() => {
+                verifyBtn.disabled = false;
+                pinError.textContent = '{{ __("Erreur réseau.") }}';
+                pinError.classList.remove('d-none');
+            });
+        }
+
+        verifyBtn.addEventListener('click', submitPinVerify);
+        pinInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') { e.preventDefault(); submitPinVerify(); }
+        });
+
+        function escHtml(s) {
+            return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function updateSelectionSummary() {
+            const checkedBoxes = Array.from(tbody.querySelectorAll('.imp-row-chk:checked'));
+            const selCount = checkedBoxes.length;
+            let selStockConflicts = 0;
+            checkedBoxes.forEach(cb => {
+                const idx = parseInt(cb.dataset.idx, 10);
+                if (previewRows[idx] && previewRows[idx].in_brands_stock) selStockConflicts++;
+            });
+
+            counterEl.innerHTML = `<strong>${selCount}</strong> {{ __("facture(s) sélectionnée(s) à importer en statut « En attente »") }}`
+                + (selStockConflicts > 0 ? ` • <span class="text-danger fw-bold">${selStockConflicts} {{ __("en alerte stock (/brands)") }}</span>` : '');
+
+            if (selStockConflicts > 0) {
+                stockBox.classList.remove('d-none');
+            } else {
+                stockBox.classList.add('d-none');
+            }
+
+            const blockedByAck = selStockConflicts > 0 && !stockAck.checked;
+            confirmBtn.disabled = (selCount === 0) || blockedByAck;
+        }
+
+        stockAck.addEventListener('change', updateSelectionSummary);
+
+        selectAll.addEventListener('change', function() {
+            tbody.querySelectorAll('.imp-row-chk').forEach(cb => { cb.checked = selectAll.checked; });
+            updateSelectionSummary();
+        });
+
+        analyzeBtn.addEventListener('click', function() {
+            if (!fileInput.files || !fileInput.files[0]) {
+                previewErr.textContent = '{{ __("Veuillez choisir un fichier Excel ou CSV.") }}';
+                previewErr.classList.remove('d-none');
+                return;
+            }
+            previewErr.classList.add('d-none');
+            analyzeBtn.disabled = true;
+            analyzeBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>{{ __("Analyse en cours...") }}';
+
+            const fd = new FormData();
+            fd.append('pin', verifiedImportPin);
+            fd.append('import_file', fileInput.files[0]);
+
+            fetch('{{ route("chassis-orders.import.preview") }}', {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+                body: fd
+            })
+            .then(r => r.json())
+            .then(data => {
+                analyzeBtn.disabled = false;
+                analyzeBtn.innerHTML = '<i class="ti ti-scan me-1"></i>{{ __("Analyser & Vérifier le fichier") }}';
+
+                if (!data.success) {
+                    previewErr.textContent = data.message || '{{ __("Erreur d\'analyse.") }}';
+                    previewErr.classList.remove('d-none');
+                    previewSec.classList.add('d-none');
+                    confirmBtn.classList.add('d-none');
+                    return;
+                }
+
+                previewRows = data.rows || [];
+                stockAck.checked = false;
+
+                badgesEl.innerHTML = `
+                    <span class="badge bg-secondary px-2 py-1">{{ __("Déjà importées (ignorées)") }} : ${data.existing_count || 0}</span>
+                    <span class="badge bg-primary px-2 py-1">{{ __("Nouvelles factures") }} : ${data.new_count || 0}</span>
+                    <span class="badge ${data.stock_conflict_count > 0 ? 'bg-danger' : 'bg-success'} px-2 py-1">{{ __("Déjà en stock (/brands)") }} : ${data.stock_conflict_count || 0}</span>
+                    <span class="badge ${data.incomplete_count > 0 ? 'bg-warning text-dark' : 'bg-success'} px-2 py-1">{{ __("Champs manquants") }} : ${data.incomplete_count || 0}</span>
+                `;
+
+                if (data.missing_sequence && data.missing_sequence.length > 0) {
+                    missingEl.innerHTML = `<i class="ti ti-alert-circle me-1"></i><strong>{{ __("Numéros de facture manquants dans la séquence :") }}</strong> ${escHtml(data.missing_sequence.join(', '))}`;
+                    missingEl.classList.remove('d-none');
+                } else {
+                    missingEl.classList.add('d-none');
+                }
+
+                if (previewRows.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-muted py-4">{{ __("Aucune nouvelle facture à importer (toutes les factures du fichier existent déjà).") }}</td></tr>`;
+                    confirmBtn.classList.add('d-none');
+                    stockBox.classList.add('d-none');
+                    previewSec.classList.remove('d-none');
+                    counterEl.textContent = '';
+                    return;
+                }
+
+                tbody.innerHTML = previewRows.map((r, idx) => {
+                    const rowClass = r.in_brands_stock ? 'table-danger' : (r.is_incomplete ? 'table-warning' : '');
+                    let alerts = [];
+                    if (r.in_brands_stock) {
+                        const si = r.stock_info || {};
+                        alerts.push(`<span class="badge bg-danger d-block text-start mb-1"><i class="ti ti-alert-triangle me-1"></i>Déjà en stock (/brands) • ${escHtml(si.location || '')}${si.path ? ' — ' + escHtml(si.path) : ''}</span>`);
+                    }
+                    if (r.missing_fields && r.missing_fields.length > 0) {
+                        alerts.push(`<span class="badge bg-warning text-dark d-block text-start"><i class="ti ti-info-circle me-1"></i>Manquant : ${escHtml(r.missing_fields.join(', '))}</span>`);
+                    }
+                    if (alerts.length === 0) {
+                        alerts.push(`<span class="badge bg-success"><i class="ti ti-check me-1"></i>Prêt (En attente)</span>`);
+                    }
+                    return `
+                        <tr class="${rowClass}">
+                            <td class="text-center">
+                                <input type="checkbox" class="form-check-input imp-row-chk" data-idx="${idx}" ${r.default_selected ? 'checked' : ''}>
+                            </td>
+                            <td><span class="badge bg-light text-dark border">#${r.row}</span></td>
+                            <td class="small">${escHtml(r.date || r.raw_date || '—')}</td>
+                            <td><span class="order-num">${escHtml(r.order_number || '—')}</span></td>
+                            <td class="small">
+                                <div class="fw-semibold">${escHtml(r.customer_name || '—')}</div>
+                                <div class="text-muted">${escHtml(r.doc_number || '')}</div>
+                            </td>
+                            <td class="small font-monospace fw-bold">${escHtml(r.chassis_number || '—')}</td>
+                            <td class="small">
+                                <div>${escHtml(r.family_name || '—')}</div>
+                                <div class="text-muted">${escHtml(r.color || '')}</div>
+                            </td>
+                            <td class="small text-end fw-bold">${r.price > 0 ? Number(r.price).toLocaleString() : '0'}</td>
+                            <td class="small">${alerts.join('')}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                tbody.querySelectorAll('.imp-row-chk').forEach(cb => cb.addEventListener('change', updateSelectionSummary));
+                selectAll.checked = previewRows.every(r => r.default_selected);
+                previewSec.classList.remove('d-none');
+                confirmBtn.classList.remove('d-none');
+                updateSelectionSummary();
+            })
+            .catch(() => {
+                analyzeBtn.disabled = false;
+                analyzeBtn.innerHTML = '<i class="ti ti-scan me-1"></i>{{ __("Analyser & Vérifier le fichier") }}';
+                previewErr.textContent = '{{ __("Erreur réseau lors de l\'analyse.") }}';
+                previewErr.classList.remove('d-none');
+            });
+        });
+
+        confirmBtn.addEventListener('click', function() {
+            const selected = [];
+            tbody.querySelectorAll('.imp-row-chk:checked').forEach(cb => {
+                const idx = parseInt(cb.dataset.idx, 10);
+                if (previewRows[idx]) selected.push(previewRows[idx]);
+            });
+            if (selected.length === 0) return;
+
+            const stockActionEl = document.querySelector('input[name="import_stock_action"]:checked');
+            const stockAction   = stockActionEl ? stockActionEl.value : 'keep_warn';
+
+            confirmBtn.disabled = true;
+            confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>{{ __("Importation...") }}';
+
+            fetch('{{ route("chassis-orders.import.confirm") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({
+                    pin: verifiedImportPin,
+                    stock_action: stockAction,
+                    stock_conflict_acknowledged: stockAck.checked,
+                    rows: selected
+                })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    show_toastr('Success', data.message, 'success');
+                    bootstrap.Modal.getOrCreateInstance(impModalEl).hide();
+                    setTimeout(() => location.reload(), 900);
+                } else {
+                    confirmBtn.disabled = false;
+                    confirmBtn.innerHTML = '<i class="ti ti-check me-1"></i>{{ __("Importer en statut « En attente »") }}';
+                    show_toastr('Error', data.message || '{{ __("Erreur d\'importation.") }}', 'error');
+                }
+            })
+            .catch(() => {
+                confirmBtn.disabled = false;
+                confirmBtn.innerHTML = '<i class="ti ti-check me-1"></i>{{ __("Importer en statut « En attente »") }}';
+                show_toastr('Error', '{{ __("Erreur réseau lors de l\'importation.") }}', 'error');
+            });
+        });
+    })();
 
     // Initialize totals and filters on load
     applyFilters();

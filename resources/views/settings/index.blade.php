@@ -3652,6 +3652,19 @@
                                                             {{ $settings['SITE_RTL'] == 'on' ? 'checked="checked"' : '' }}>
                                                     </div>
                                                 </div>
+                                                @php
+                                                    $currentBrandLang = in_array(($store_lang ?? $lang ?? 'fr'), ['fr', 'en', 'ar'])
+                                                        ? ($store_lang ?? $lang ?? 'fr')
+                                                        : 'fr';
+                                                @endphp
+                                                <div class="form-group col-6 col-md-3">
+                                                    <label class="form-control-label mb-2" for="store_brand_default_lang">{{ __('Langue par défaut (Vitrine)') }}</label>
+                                                    <select name="store_brand_default_lang" id="store_brand_default_lang" class="form-control custom-select">
+                                                        <option value="fr" {{ $currentBrandLang == 'fr' ? 'selected' : '' }}>FR — Français</option>
+                                                        <option value="en" {{ $currentBrandLang == 'en' ? 'selected' : '' }}>EN — English</option>
+                                                        <option value="ar" {{ $currentBrandLang == 'ar' ? 'selected' : '' }}>AR — العربية</option>
+                                                    </select>
+                                                </div>
                                                 <div class="setting-card setting-logo-box p-3">
                                                     <div class="row">
                                                         <h5>{{ __('Theme Customizer') }}</h5>

@@ -386,6 +386,27 @@ class SettingController extends Controller
                         $user->current_store,
                     ]
                 );
+
+                // Sync theme10 Footer Logo in store_theme_settings so /my-store/edit-products/theme10 stays aligned
+                $syncThemeRow = \App\Models\StoreThemeSettings::where('store_id', $user->current_store)
+                    ->where('name', 'dashboard')
+                    ->first();
+                if ($syncThemeRow && !empty($syncThemeRow->value)) {
+                    $syncDash = json_decode($syncThemeRow->value, true);
+                    if (is_array($syncDash)) {
+                        foreach ($syncDash as $sk => $sec) {
+                            if (!empty($sec['inner-list']) && is_array($sec['inner-list'])) {
+                                foreach ($sec['inner-list'] as $ik => $fld) {
+                                    if (($fld['field_slug'] ?? '') === 'homepage-footer-logo') {
+                                        $syncDash[$sk]['inner-list'][$ik]['field_default_text'] = 'logo/' . $lightlogoName;
+                                    }
+                                }
+                            }
+                        }
+                        $syncThemeRow->value = json_encode($syncDash);
+                        $syncThemeRow->save();
+                    }
+                }
             }
 
             if ($request->favicon) {
@@ -416,6 +437,15 @@ class SettingController extends Controller
 
                     ]
                 );
+            }
+
+            if ($request->filled('store_brand_default_lang') && in_array($request->store_brand_default_lang, ['fr', 'en', 'ar'], true)) {
+                $brandLang = $request->store_brand_default_lang;
+                \DB::insert(
+                    'insert into settings (`value`, `name`, `created_by`, `store_id`) values (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)',
+                    [$brandLang, 'default_language', $user->creatorId(), $user->current_store]
+                );
+                \App\Models\Store::where('id', $user->current_store)->update(['lang' => $brandLang]);
             }
 
             if (!empty($request->title_text) || !empty($request->color) || !empty($request->cust_theme_bg) || !empty($request->cust_darklayout) || !empty($request->footer_text)) {

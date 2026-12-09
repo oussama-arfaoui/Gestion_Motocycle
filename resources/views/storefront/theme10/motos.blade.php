@@ -7,10 +7,11 @@
 
 @php
     $brand_logo_url  = rtrim(\App\Models\Utility::get_file('uploads/brand_image/'), '/') . '/';
+    $cat_img_url     = rtrim(\App\Models\Utility::get_file('uploads/category_image/'), '/') . '/';
     $variant_img_url = rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/') . '/';
     $moto_media_url  = rtrim(\App\Models\Utility::get_file('uploads/moto_details/'), '/') . '/';
 
-    // Gather distinct permits/badges & models for filter dropdowns
+    // Distinct permits for filter dropdown
     $allPermits = collect();
     foreach ($motos as $m) {
         $md = $m->motoDetail ?? null;
@@ -18,25 +19,33 @@
     }
     $allPermits = $allPermits->unique()->values();
 
-    // Models to show as quick category pills (if activeBrand is selected, show that brand's models; else all models)
-    $pillModels = collect();
+    // All models across all brands with representative photo from their first family (for Image 2 "La Gamme" visual filter cards)
+    $allPillModels = collect();
     foreach ($brands as $b) {
-        if (!empty($selectedBrandId) && (string)$b->id !== (string)$selectedBrandId) continue;
         foreach ($b->categories as $c) {
             $c->setRelation('brand', $b);
-            $pillModels->push($c);
+            $repImg = !empty($c->categorie_img) ? ($cat_img_url . $c->categorie_img) : null;
+            if (!$repImg) {
+                foreach ($c->variants as $v) {
+                    $vd = $v->motoDetail ?? null;
+                    if ($vd && !empty($vd->hero_image)) { $repImg = $moto_media_url . $vd->hero_image; break; }
+                    if (!empty($v->image)) { $repImg = $variant_img_url . $v->image; break; }
+                }
+            }
+            $c->rep_image = $repImg ?: asset('assets/storefront/category-2.jpeg');
+            $allPillModels->push($c);
         }
     }
 @endphp
 
 @push('css-page')
 <style>
-    /* ── MOTORSPORTS MAROC CLEAN CATALOG (IMAGE 3) ── */
-    .msm-page { background: #ffffff; padding: 36px 0 80px; }
+    /* ── CATALOG PAGE WRAPPER ── */
+    .msm-page { background: #ffffff; padding: 36px 0 84px; }
     .msm-crumb {
         font-size: 12.5px;
         color: #64748b;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
         display: flex;
         align-items: center;
         gap: 6px;
@@ -44,57 +53,122 @@
     .msm-crumb a { color: #64748b; text-decoration: none; }
     .msm-crumb a:hover { color: var(--mn-accent); }
     .msm-kicker {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
         font-size: 11.5px;
         font-weight: 800;
         text-transform: uppercase;
-        letter-spacing: 0.12em;
+        letter-spacing: 0.14em;
         color: var(--mn-accent);
         margin-bottom: 6px;
     }
+    .msm-kicker::before { content: ''; width: 22px; height: 2px; background: var(--mn-accent); }
     .msm-title {
-        font-size: clamp(2rem, 3.8vw, 3rem);
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: clamp(2.2rem, 4.2vw, 3.4rem);
         font-weight: 900;
-        color: #0f172a;
-        margin: 0 0 10px;
-        letter-spacing: -0.02em;
+        text-transform: uppercase;
+        color: #0a0b0d;
+        margin: 0 0 8px;
+        letter-spacing: 0.02em;
     }
+    .msm-title span { color: var(--mn-accent); }
     .msm-lead {
         font-size: 14.5px;
         color: #64748b;
         max-width: 680px;
         line-height: 1.65;
-        margin: 0 0 22px;
+        margin: 0 0 24px;
     }
 
-    /* Model / Category Pills */
+    /* ── IMAGE 2 DESIGN FOR .msm-pills ("LA GAMME" VISUAL MODÈLE FILTER CARDS) ── */
     .msm-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 28px;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+        gap: 12px;
+        margin-bottom: 30px;
     }
     .msm-pill {
-        background: #fff;
-        color: #1e293b;
-        border: 1px solid #cbd5e1;
-        border-radius: 999px;
-        padding: 7px 15px;
-        font-size: 12.5px;
-        font-weight: 600;
-        text-decoration: none;
-        cursor: pointer;
-        transition: all 0.18s;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-    }
-    .msm-pill:hover, .msm-pill.active {
-        background: #0f172a;
-        border-color: #0f172a;
+        position: relative;
+        height: 185px;
+        background: linear-gradient(155deg, #1f2430 0%, #0a0b0d 100%);
         color: #fff;
+        border: 2.5px solid transparent;
+        padding: 14px;
+        text-align: left;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        overflow: hidden;
+        clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+        transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+    }
+    .msm-pill img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transition: transform 0.35s ease;
+        z-index: 0;
+    }
+    .msm-pill::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(10,11,13,0.12) 20%, rgba(10,11,13,0.9) 100%);
+        z-index: 1;
+        transition: background 0.22s ease;
+    }
+    .msm-pill:hover {
+        transform: translateY(-5px);
+        box-shadow: 0 16px 32px rgba(10, 11, 13, 0.22);
+    }
+    .msm-pill:hover img { transform: scale(1.08); }
+    .msm-pill.active {
+        transform: translateY(-5px);
+        box-shadow: 0 16px 34px rgba(255, 90, 0, 0.32);
+    }
+    .msm-pill.active::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border: 3px solid var(--mn-accent);
+        z-index: 3;
+        pointer-events: none;
+    }
+    .msm-pill.active::after {
+        background: linear-gradient(180deg, rgba(255,90,0,0.12) 15%, rgba(10,11,13,0.92) 100%);
+    }
+    .msm-pill-content {
+        position: relative;
+        z-index: 2;
+    }
+    .msm-pill-count {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--mn-accent);
+        margin-bottom: 2px;
+    }
+    .msm-pill-name {
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 21px;
+        font-weight: 900;
+        text-transform: uppercase;
+        color: #fff;
+        line-height: 1.05;
+        letter-spacing: 0.03em;
+    }
+    .msm-pill-all {
+        background: linear-gradient(145deg, #111827 0%, #ff5a00 165%);
     }
 
-    /* Search + Sort Row */
+    /* ── SEARCH + SORT + AFFINER LA RECHERCHE ── */
     .msm-top-controls {
         display: grid;
         grid-template-columns: 1fr 240px;
@@ -120,7 +194,6 @@
     }
     .msm-input:focus, .msm-select:focus { outline: none; border-color: var(--mn-accent); }
 
-    /* Affiner la recherche Card */
     .msm-filter-panel {
         background: #f4f6f9;
         border: 1px solid #e5e9f0;
@@ -164,46 +237,47 @@
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
         min-height: 8px;
     }
     .msm-chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        background: #eff6ff;
-        color: #1e40af;
-        border: 1px solid #bfdbfe;
+        background: #fff7ed;
+        color: #c2410c;
+        border: 1px solid #fed7aa;
         border-radius: 999px;
         padding: 4px 12px;
         font-size: 12px;
         font-weight: 700;
     }
     .msm-chip button {
-        background: none; border: none; color: #1e40af; cursor: pointer; font-weight: 800; padding: 0; line-height: 1;
+        background: none; border: none; color: #c2410c; cursor: pointer; font-weight: 800; padding: 0; line-height: 1;
     }
 
-    /* Results Meta Row */
     .msm-results-bar {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 20px;
+        margin-bottom: 24px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #eef0f4;
         font-size: 13px;
         color: #64748b;
     }
 
-    /* 3-Column Motorsports Maroc Cards */
+    /* ── IMAGE 3 STUDIO FAMILLE MOTO CARDS (QJMOTOR SRK STYLE) ── */
     .msm-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 22px;
+        gap: 36px 28px;
     }
     .msm-card {
         background: #fff;
-        border: 1px solid #e5e7eb;
-        border-radius: 16px;
-        overflow: hidden;
+        border: 1.5px solid transparent;
+        border-radius: 12px;
+        padding: 16px 18px 20px;
         text-decoration: none;
         color: inherit;
         display: flex;
@@ -212,48 +286,78 @@
     }
     .msm-card:hover {
         border-color: var(--mn-accent);
-        transform: translateY(-4px);
-        box-shadow: 0 18px 36px rgba(15, 23, 42, 0.08);
+        transform: translateY(-5px);
+        box-shadow: 0 20px 42px rgba(10, 11, 13, 0.09);
     }
     .msm-card-img {
         position: relative;
-        height: 220px;
-        background: #f8fafc;
+        height: 225px;
+        background: radial-gradient(ellipse at center, #f8fafc 0%, #ffffff 74%);
+        border-radius: 10px;
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 18px;
+        padding: 12px;
+        margin-bottom: 14px;
     }
-    .msm-card-img img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform .28s ease; }
-    .msm-card:hover .msm-card-img img { transform: scale(1.06); }
-    .msm-card-year {
-        position: absolute;
-        top: 12px; left: 12px;
-        background: #fff;
-        color: #0f172a;
+    .msm-card-img img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+        transition: transform .28s ease;
+    }
+    .msm-card:hover .msm-card-img img { transform: scale(1.07); }
+    .msm-card-brand {
         font-size: 11px;
         font-weight: 800;
-        padding: 3px 10px;
-        border-radius: 999px;
-        border: 1px solid #e5e7eb;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #64748b;
+        margin-bottom: 2px;
     }
-    .msm-card-body { padding: 18px 20px 20px; display: flex; flex-direction: column; flex: 1; }
-    .msm-card-brand { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; }
-    .msm-card-name { font-size: 18.5px; font-weight: 800; color: #0f172a; margin: 4px 0 3px; }
-    .msm-card-model { font-size: 13px; color: #64748b; margin-bottom: 12px; }
-    .msm-card-swatches { display: flex; gap: 6px; margin-bottom: 14px; }
-    .msm-card-swatch { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid rgba(0,0,0,0.2); }
-    .msm-card-foot {
+    .msm-card-name {
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 26px;
+        font-weight: 900;
+        text-transform: uppercase;
+        color: #0a0b0d;
+        margin: 0 0 10px;
+        line-height: 1.08;
+    }
+    .msm-card-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+    .msm-badge-solid {
+        background: var(--mn-accent);
+        color: #fff;
+        font-size: 11.5px;
+        font-weight: 800;
+        padding: 4px 12px;
+        border-radius: 999px;
+    }
+    .msm-badge-outline {
+        background: #fff;
+        color: var(--mn-accent);
+        border: 1.5px solid rgba(255, 90, 0, 0.55);
+        font-size: 11.5px;
+        font-weight: 800;
+        padding: 3px 11px;
+        border-radius: 999px;
+    }
+    .msm-card-bottom {
         margin-top: auto;
-        padding-top: 12px;
-        border-top: 1px solid #f1f5f9;
+        padding-top: 8px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        font-size: 13.5px;
+        gap: 10px;
     }
-    .msm-card-price { font-weight: 800; color: #0f172a; }
-    .msm-card-link { font-weight: 700; color: var(--mn-accent); }
+    .msm-card-swatches { display: flex; gap: 7px; align-items: center; }
+    .msm-card-swatch { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid rgba(0,0,0,0.22); }
+    .msm-card-price { font-size: 13.5px; font-weight: 800; color: #0f172a; }
 
     /* Pagination */
     .msm-pagination {
@@ -261,7 +365,7 @@
         justify-content: center;
         align-items: center;
         gap: 6px;
-        margin-top: 40px;
+        margin-top: 44px;
     }
     .msm-page-btn {
         min-width: 38px;
@@ -286,6 +390,7 @@
     }
     @media (max-width: 640px) {
         .msm-top-controls, .msm-filter-grid, .msm-grid { grid-template-columns: 1fr; }
+        .msm-pills { grid-template-columns: repeat(2, 1fr); }
     }
 </style>
 @endpush
@@ -303,21 +408,38 @@
             @endif
         </div>
 
-        <div class="msm-kicker">{{ __('LE CATALOGUE') }} {{ strtoupper($store->name) }}</div>
+        <div class="msm-kicker">{{ __('LA GAMME') }} • {{ strtoupper($store->name) }}</div>
         <h1 class="msm-title" id="msmPageHeading">{{ $pageHeading }}</h1>
         <p class="msm-lead">
-            {{ __('Trouvez votre prochain véhicule par marque, modèle et budget. Retrouvez tous nos modèles, leurs photos et fiches techniques détaillées.') }}
+            {{ __('Choisissez un modèle ci-dessous pour filtrer instantanément les familles disponibles, puis cliquez sur une moto pour consulter sa fiche complète.') }}
         </p>
 
-        {{-- Model Quick Pills (Image 3 -> links straight to Modèle Familles Image 5 OR filters in-place) --}}
-        @if ($pillModels->count() > 0)
+        {{-- ── IMAGE 2 STYLE: .msm-pills AS VISUAL "LA GAMME" MODÈLE FILTER CARDS ── --}}
+        @if ($allPillModels->count() > 0)
         <div class="msm-pills" id="msmModelPills">
-            @foreach ($pillModels as $pm)
-                <a href="{{ route('store.model.view', [$store->slug, $pm->id]) }}"
-                   class="msm-pill {{ (string)$selectedModelId === (string)$pm->id ? 'active' : '' }}"
-                   data-pill-brand="{{ optional($pm->brand)->id }}">
-                    {{ $pm->name }}
-                </a>
+            <button type="button"
+                    class="msm-pill msm-pill-all {{ empty($selectedModelId) ? 'active' : '' }}"
+                    data-pill-model=""
+                    data-pill-brand="all">
+                <div class="msm-pill-content">
+                    <div class="msm-pill-count" style="color:rgba(255,255,255,0.8);">{{ __('TOUTE LA GAMME') }}</div>
+                    <div class="msm-pill-name">{{ __('TOUS LES MODÈLES') }}</div>
+                </div>
+            </button>
+
+            @foreach ($allPillModels as $pm)
+                <button type="button"
+                        class="msm-pill {{ (string)$selectedModelId === (string)$pm->id ? 'active' : '' }}"
+                        data-pill-model="{{ $pm->id }}"
+                        data-pill-brand="{{ optional($pm->brand)->id }}">
+                    @if ($pm->rep_image)
+                        <img src="{{ $pm->rep_image }}" alt="{{ $pm->name }}">
+                    @endif
+                    <div class="msm-pill-content">
+                        <div class="msm-pill-count">{{ optional($pm->brand)->name }} • {{ $pm->variants->count() }}</div>
+                        <div class="msm-pill-name">{{ $pm->name }}</div>
+                    </div>
+                </button>
             @endforeach
         </div>
         @endif
@@ -325,7 +447,7 @@
         {{-- Search & Sort Row --}}
         <div class="msm-top-controls">
             <div>
-                <label class="msm-ctrl-lbl">{{ __('Rechercher un modèle') }}</label>
+                <label class="msm-ctrl-lbl">{{ __('Rechercher un modèle ou une famille') }}</label>
                 <input type="text" id="msmSearch" class="msm-input" value="{{ $searchQuery }}" placeholder="Ribeiro, C50, SH, Daytona...">
             </div>
             <div>
@@ -339,7 +461,7 @@
             </div>
         </div>
 
-        {{-- Affiner la recherche Card (Exact Image 3 Layout) --}}
+        {{-- Affiner la recherche Card --}}
         <div class="msm-filter-panel">
             <div class="msm-filter-panel-title">{{ __('Affiner la recherche') }}</div>
             <div class="msm-filter-grid">
@@ -404,7 +526,7 @@
             <div>{{ __('Photos et fiches détaillées') }}</div>
         </div>
 
-        {{-- Vehicles 3-Column Grid --}}
+        {{-- ── IMAGE 3 STYLE: FAMILLE MOTO CARDS (QJMOTOR SRK STUDIO DESIGN) ── --}}
         <div class="msm-grid" id="msmGrid">
             @foreach ($motos as $idx => $moto)
                 @php
@@ -415,7 +537,7 @@
                     $numPrice = (float) ($moto->price ?: ($d && !empty($d->display_price) ? preg_replace('/[^0-9.]/', '', str_replace(',', '.', $d->display_price)) : 0));
                     $priceTxt = ($d && !empty($d->display_price))
                         ? $d->display_price
-                        : ($numPrice > 0 ? 'À partir de ' . number_format($numPrice, 0, ',', '.') . ' DH' : __('Prix sur demande'));
+                        : ($numPrice > 0 ? number_format($numPrice, 0, ',', ' ') . ' DH' : __('Prix sur demande'));
                     $availQty = $moto->available_quantity;
                     $searchTxt = strtolower(trim(($brand->name ?? '') . ' ' . ($cat->name ?? '') . ' ' . $moto->name . ' ' . ($d->cylindree ?? '') . ' ' . ($d->permit_label ?? '')));
                 @endphp
@@ -432,28 +554,36 @@
                    data-price="{{ $numPrice }}"
                    data-search="{{ $searchTxt }}">
                     <div class="msm-card-img">
-                        <span class="msm-card-year">{{ ($d && !empty($d->badge_label)) ? $d->badge_label : date('Y') }}</span>
                         @if ($thumb)
                             <img src="{{ $thumb }}" alt="{{ $moto->name }}">
                         @else
-                            <i class="fas fa-motorcycle" style="font-size: 56px; color: #cbd5e1;"></i>
+                            <i class="fas fa-motorcycle" style="font-size: 68px; color: #d1d5db;"></i>
                         @endif
                     </div>
-                    <div class="msm-card-body">
-                        <div class="msm-card-brand">{{ $brand->name ?? $store->name }}</div>
-                        <div class="msm-card-name">{{ $moto->name }}</div>
-                        <div class="msm-card-model">{{ $cat->name ?? '' }}@if($d && !empty($d->cylindree)) • {{ $d->cylindree }}@endif</div>
-                        @if ($d && !empty($d->colors) && is_array($d->colors))
-                            <div class="msm-card-swatches">
+                    <div class="msm-card-brand">{{ $brand->name ?? $store->name }}</div>
+                    <h3 class="msm-card-name">{{ $moto->name }}</h3>
+                    <div class="msm-card-pills">
+                        @if ($cat)
+                            <span class="msm-badge-solid">{{ $cat->name }}</span>
+                        @endif
+                        @if ($d && !empty($d->permit_label))
+                            <span class="msm-badge-outline">{{ $d->permit_label }}</span>
+                        @elseif ($availQty > 0)
+                            <span class="msm-badge-outline">{{ __('En stock') }} ({{ $availQty }})</span>
+                        @endif
+                        @if ($d && !empty($d->cylindree))
+                            <span class="msm-badge-outline">{{ strtoupper($d->cylindree) }}</span>
+                        @endif
+                    </div>
+                    <div class="msm-card-bottom">
+                        <div class="msm-card-swatches">
+                            @if ($d && !empty($d->colors) && is_array($d->colors))
                                 @foreach ($d->colors as $col)
                                     <span class="msm-card-swatch" style="background: {{ $col['hex'] ?? '#111' }};" title="{{ $col['name'] ?? '' }}"></span>
                                 @endforeach
-                            </div>
-                        @endif
-                        <div class="msm-card-foot">
-                            <span class="msm-card-price">{{ $priceTxt }}</span>
-                            <span class="msm-card-link">{{ __('Découvrir') }} →</span>
+                            @endif
                         </div>
+                        <span class="msm-card-price">{{ $priceTxt }}</span>
                     </div>
                 </a>
             @endforeach
@@ -484,12 +614,13 @@
     const pagWrap    = document.getElementById('msmPagination');
     const emptyEl    = document.getElementById('msmEmpty');
     const headingEl  = document.getElementById('msmPageHeading');
+    const modelPills = Array.from(document.querySelectorAll('#msmModelPills .msm-pill'));
 
     const perPage = 12;
     let currentPage = 1;
     let matchedCards = [];
 
-    function syncModelDropdown() {
+    function syncModelDropdownAndPills() {
         const b = brandSel.value;
         Array.from(modelSel.options).forEach((opt, i) => {
             if (i === 0) return;
@@ -497,23 +628,58 @@
             opt.style.display = ok ? '' : 'none';
             if (!ok && opt.selected) modelSel.value = '';
         });
-        document.querySelectorAll('#msmModelPills .msm-pill').forEach(p => {
-            p.style.display = (!b || p.dataset.pillBrand === b) ? 'inline-flex' : 'none';
+
+        modelPills.forEach(pill => {
+            const pb = pill.dataset.pillBrand;
+            if (pb === 'all') {
+                pill.style.display = 'flex';
+            } else {
+                pill.style.display = (!b || pb === b) ? 'flex' : 'none';
+            }
+        });
+        highlightActivePill();
+    }
+
+    function highlightActivePill() {
+        const activeModel = modelSel.value;
+        modelPills.forEach(pill => {
+            pill.classList.toggle('active', pill.dataset.pillModel === activeModel);
         });
     }
+
+    // Clicking a visual "La Gamme" Modèle card filters Familles live!
+    modelPills.forEach(pill => {
+        pill.addEventListener('click', function() {
+            const targetModel = this.dataset.pillModel;
+            if (targetModel === '') {
+                modelSel.value = '';
+            } else if (modelSel.value === targetModel) {
+                // Toggle off if already selected
+                modelSel.value = '';
+            } else {
+                modelSel.value = targetModel;
+            }
+            highlightActivePill();
+            applyAll();
+            const resBar = document.querySelector('.msm-results-bar');
+            if (resBar && targetModel !== '') {
+                resBar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        });
+    });
 
     function renderChips() {
         const chips = [];
         if (brandSel.value) {
             const lbl = brandSel.options[brandSel.selectedIndex]?.dataset.name || '';
-            chips.push({ label: lbl, clear: () => { brandSel.value = ''; syncModelDropdown(); applyAll(); } });
+            chips.push({ label: lbl, clear: () => { brandSel.value = ''; syncModelDropdownAndPills(); applyAll(); } });
             headingEl.textContent = lbl;
         } else {
             headingEl.textContent = '{{ __("Véhicules") }}';
         }
         if (modelSel.value) {
             const lbl = modelSel.options[modelSel.selectedIndex]?.dataset.name || '';
-            chips.push({ label: lbl, clear: () => { modelSel.value = ''; applyAll(); } });
+            chips.push({ label: lbl, clear: () => { modelSel.value = ''; highlightActivePill(); applyAll(); } });
         }
         if (permitSel.value) {
             chips.push({ label: permitSel.options[permitSel.selectedIndex].text, clear: () => { permitSel.value = ''; applyAll(); } });
@@ -573,7 +739,7 @@
                 if (target >= 1 && target <= totalPages) {
                     currentPage = target;
                     renderPage();
-                    window.scrollTo({ top: 240, behavior: 'smooth' });
+                    window.scrollTo({ top: 340, behavior: 'smooth' });
                 }
             });
         });
@@ -615,12 +781,14 @@
         });
 
         currentPage = 1;
+        highlightActivePill();
         renderChips();
         renderPage();
     }
 
-    brandSel.addEventListener('change', () => { syncModelDropdown(); applyAll(); });
-    [modelSel, permitSel, stockSel, sortSel].forEach(el => el.addEventListener('change', applyAll));
+    brandSel.addEventListener('change', () => { syncModelDropdownAndPills(); applyAll(); });
+    modelSel.addEventListener('change', () => { highlightActivePill(); applyAll(); });
+    [permitSel, stockSel, sortSel].forEach(el => el.addEventListener('change', applyAll));
     [searchInp, budgetInp].forEach(el => el.addEventListener('input', applyAll));
     document.getElementById('msmResetBtn').addEventListener('click', () => {
         brandSel.value = '';
@@ -630,11 +798,11 @@
         budgetInp.value = '';
         searchInp.value = '';
         sortSel.value = 'featured';
-        syncModelDropdown();
+        syncModelDropdownAndPills();
         applyAll();
     });
 
-    syncModelDropdown();
+    syncModelDropdownAndPills();
     applyAll();
 })();
 </script>

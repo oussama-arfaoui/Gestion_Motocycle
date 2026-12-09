@@ -17,7 +17,7 @@
                 accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                 onchange="validateBrandImage(this)">
             <div id="brand-img-error" class="alert alert-danger py-2 mt-1" style="display:none;"></div>
-            <img id="brandPreview" src="" width="20%" class="mt-2"/>
+            <img id="brandPreview" src="{{ asset('assets/storefront/category-2.jpeg') }}" width="20%" class="mt-2 rounded" style="max-height:90px;object-fit:cover;"/>
         </div>
     </div>
     <div class="form-group col-12 d-flex py-0 mb-0 justify-content-end form-label">

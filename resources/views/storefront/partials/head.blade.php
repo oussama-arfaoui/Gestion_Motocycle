@@ -22,11 +22,26 @@
 <meta property="twitter:description" content="{{ ucfirst($store->metadesc) }}">
 <meta property="twitter:image" content="{{ $metaImage .'/'. $store->metaimage }}">
 
+@php
+    $brandFavRow = \DB::table('settings')
+        ->where('name', 'company_favicon')
+        ->where('store_id', $store->id)
+        ->orderByDesc('id')
+        ->first();
+    if (empty($brandFavRow) || empty($brandFavRow->value)) {
+        $brandFavRow = \DB::table('settings')
+            ->where('name', 'company_favicon')
+            ->orderByDesc('id')
+            ->first();
+    }
+    $brandFavFile = (!empty($brandFavRow->value) && file_exists(public_path('storage/uploads/logo/' . $brandFavRow->value)))
+        ? $brandFavRow->value
+        : 'favicon.png';
+    $brandFavUrl = rtrim(\App\Models\Utility::get_file('uploads/logo/'), '/') . '/' . $brandFavFile . '?v=' . time();
+@endphp
 <meta name="csrf-token" content="{{ csrf_token() }}">
-<link rel="shortcut icon" href="{{ asset('assets/' . $theme_name . '/images/favicon.png') }}">
-<link rel="icon"
-    href="{{ asset(Storage::url('uploads/logo/') . (!empty($setting->value) ? $setting->value : 'favicon.png' . '?timestamp='. time())) }}"
-    type="image/png">
+<link rel="shortcut icon" href="{{ $brandFavUrl }}" type="image/png">
+<link rel="icon" href="{{ $brandFavUrl }}" type="image/png">
 <link rel="stylesheet" href="{{ asset('assets/' . $theme_name . '/fonts/fontawesome-free/css/all.min.css') }}">
 
 @if (isset($data->value) && $data->value == 'on')
@@ -41,8 +56,7 @@
 <meta name="mobile-wep-app-capable" content="yes">
 <meta name="apple-mobile-wep-app-capable" content="yes">
 <meta name="msapplication-starturl" content="/">
-<link rel="apple-touch-icon"
-    href="{{ asset(Storage::url('uploads/logo/') . (!empty($setting->value) ? $setting->value : 'favicon.png' . '?timestamp='. time())) }}" />
+<link rel="apple-touch-icon" href="{{ $brandFavUrl }}" />
 @if ($store->enable_pwa_store == 'on')
     <link rel="manifest" href="{{ asset('storage/uploads/customer_app/store_' . $store->id . '/manifest.json') }}" />
 @endif

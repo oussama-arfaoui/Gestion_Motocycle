@@ -7,25 +7,36 @@
     if (!isset($data)) {
         $data = (object) ['name' => 'SITE_RTL', 'value' => 'off'];
     }
-    $clang = session()->get('lang');
-    if ($clang == 'ar' || $clang == 'he') {
+    $defaultStoreLang = \App\Services\MobinardoThemeContent::normalizeLang($store->lang ?: 'fr');
+    $currLang = \App\Services\MobinardoThemeContent::normalizeLang(request()->query('lang', session()->get('lang', $defaultStoreLang)));
+    if ($currLang === 'ar') {
         $data->value = 'on';
+    } else {
+        $data->value = 'off';
     }
+    $mn = \App\Services\MobinardoThemeContent::defaultContent($currLang);
 
     $setting = DB::table('settings')
         ->where('name', 'company_favicon')
         ->where('store_id', $store->id)
         ->first();
     $settings = Utility::settings();
-    $getStoreThemeSetting = Utility::getStoreThemeSetting($store->id, $store->theme_dir);
-    $getStoreThemeSetting1 = [];
-    if (!empty($getStoreThemeSetting['dashboard'])) {
-        $getStoreThemeSetting = json_decode($getStoreThemeSetting['dashboard'], true);
-        $getStoreThemeSetting1 = Utility::getStoreThemeSetting($store->id, $store->theme_dir);
+    $theme_name = $store->theme_dir ?: 'theme10';
+    $allThemeRows = Utility::getStoreThemeSetting($store->id, $theme_name);
+    $getStoreThemeSetting1 = $allThemeRows;
+    $getStoreThemeSetting = [];
+
+    if (!empty($allThemeRows['dashboard_' . $currLang])) {
+        $getStoreThemeSetting = json_decode($allThemeRows['dashboard_' . $currLang], true);
+    } elseif ($currLang === $defaultStoreLang && !empty($allThemeRows['dashboard'])) {
+        $getStoreThemeSetting = json_decode($allThemeRows['dashboard'], true);
     }
     if (empty($getStoreThemeSetting)) {
-        $path = storage_path() . '/uploads/' . $store->theme_dir . '/' . $store->theme_dir . '.json';
+        $path = storage_path() . '/uploads/' . $theme_name . '/' . $theme_name . '.json';
         $getStoreThemeSetting = file_exists($path) ? json_decode(file_get_contents($path), true) : [];
+    }
+    if (is_array($getStoreThemeSetting) && $theme_name === 'theme10') {
+        $getStoreThemeSetting = \App\Services\MobinardoThemeContent::hydrateThemeJson($getStoreThemeSetting, $currLang);
     }
 
     $imgpath    = rtrim(\App\Models\Utility::get_file('uploads/'), '/') . '/';
@@ -33,16 +44,24 @@
     $app_logo   = rtrim(\App\Models\Utility::get_file('uploads/logo/'), '/') . '/';
     $metaImage  = rtrim(\App\Models\Utility::get_file('uploads/metaImage/'), '/') . '/';
     $themeClass = $store->store_theme;
-    $theme_name = $store->theme_dir ?: 'theme10';
     $storethemesetting1 = Utility::demoStoreThemeSetting($store->id, $theme_name);
+    $topBarTitleText = $storethemesetting1['top_bar_title_' . $currLang]
+        ?? ($storethemesetting1['top_bar_title'] ?? $mn['top_bar']);
 
-    // Resolve working logo URL (never broken!)
-    $headerLogoUrl = $app_logo . 'logo-dark.png';
-    if (!empty($store->logo) && file_exists(public_path('storage/uploads/store_logo/' . $store->logo))) {
-        $headerLogoUrl = $s_logo . $store->logo;
-    } elseif (!empty(\App\Models\Utility::GetLogo()) && file_exists(public_path('storage/uploads/logo/' . \App\Models\Utility::GetLogo()))) {
-        $headerLogoUrl = $app_logo . \App\Models\Utility::GetLogo();
-    }
+    // Resolve unified brand logos from /settings (Paramètres de marque) + theme10 Footer Logo
+    $brandSettingVal = function ($key, $default) use ($store) {
+        $row = DB::table('settings')->where('name', $key)->where('store_id', $store->id)->orderByDesc('id')->first();
+        if (empty($row) || empty($row->value)) {
+            $row = DB::table('settings')->where('name', $key)->orderByDesc('id')->first();
+        }
+        $val = !empty($row->value) ? $row->value : $default;
+        return file_exists(public_path('storage/uploads/logo/' . $val)) ? $val : $default;
+    };
+
+    $brandLogoDarkFile  = $brandSettingVal('company_logo_dark', 'logo-dark.png');
+    $brandLogoLightFile = $brandSettingVal('company_logo_light', 'logo-light.png');
+
+    $headerLogoUrl = $app_logo . $brandLogoDarkFile . '?v=' . time();
 
     // Helper to read values from theme10 dashboard JSON safely
     $t10Field = function ($sectionIdx, $fieldIdx, $fallback = '') use ($getStoreThemeSetting) {
@@ -56,16 +75,19 @@
     $waRaw = $storethemesetting1['store_whatsapp'] ?? ($store->whatsapp_number ?? '+212664351312');
     $waDigits = preg_replace('/[^0-9]/', '', $waRaw) ?: '212664351312';
 
-    // Footer values from theme10 Pied de page (#pills-footer)
+    // Footer logo synced with /settings (Lumière du logo) & theme10 Home-Footer-1 -> Footer Logo
     $footerLogoPath = $t10Field(8, 0, '');
-    $footerLogoUrl  = ($footerLogoPath && file_exists(public_path('storage/uploads/' . $footerLogoPath)))
-        ? ($imgpath . $footerLogoPath)
-        : $headerLogoUrl;
-    $footerDesc     = $t10Field(8, 1, $store->tagline ?? 'Votre concessionnaire moto de référence au Maroc. Vente, showroom, pièces et service après-vente.');
-    $footerNote     = $t10Field(15, 0, '© ' . date('Y') . ' ' . $store->name . '. Tous droits réservés.');
+    $isDefaultPlaceholder = ($footerLogoPath === '' || $footerLogoPath === 'theme10/header/footer10.png');
+    if (!$isDefaultPlaceholder && file_exists(public_path('storage/uploads/' . $footerLogoPath))) {
+        $footerLogoUrl = $imgpath . $footerLogoPath . '?v=' . time();
+    } else {
+        $footerLogoUrl = $app_logo . $brandLogoLightFile . '?v=' . time();
+    }
+    $footerDesc     = $t10Field(8, 1, $mn['footer_desc']);
+    $footerNote     = $t10Field(15, 0, $mn['footer_note']);
 @endphp
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" dir="{{ empty($data) ? '' : ($data->value == 'on' ? 'rtl' : '') }}">
+<html lang="{{ $currLang }}" dir="{{ $currLang === 'ar' ? 'rtl' : 'ltr' }}">
 <head>
     @include('storefront.partials.head')
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -182,6 +204,30 @@
             align-items: center;
             gap: 10px;
         }
+        .mn-lang-switcher {
+            display: inline-flex;
+            align-items: center;
+            background: #f3f4f6;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            padding: 3px;
+            gap: 2px;
+        }
+        .mn-lang-btn {
+            padding: 5px 9px;
+            border-radius: 4px;
+            font-size: 11.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            text-decoration: none;
+            color: #4b5563;
+            transition: all 0.16s;
+        }
+        .mn-lang-btn:hover { color: var(--mn-accent); }
+        .mn-lang-btn.active {
+            background: var(--mn-accent);
+            color: #fff;
+        }
         .mn-btn {
             display: inline-flex;
             align-items: center;
@@ -197,6 +243,13 @@
             cursor: pointer;
             text-decoration: none;
             transition: all 0.2s ease;
+        }
+        .mn-btn-chamfer {
+            border-radius: 2px;
+            clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+        }
+        [dir="rtl"] .mn-btn-chamfer {
+            clip-path: polygon(0 0, 100% 0, 100% 100%, 9px 100%, 0 calc(100% - 9px));
         }
         .mn-btn-accent {
             background: var(--mn-accent);
@@ -282,10 +335,10 @@
             border-bottom: 1px solid rgba(255,255,255,0.1);
         }
         .mn-footer-logo {
-            height: 44px;
+            height: 46px;
+            max-width: 200px;
             object-fit: contain;
             margin-bottom: 16px;
-            filter: brightness(0) invert(1);
         }
         .mn-footer h6 {
             color: #fff;
@@ -408,8 +461,8 @@
 </head>
 
 <body class="mn-motorsport {{ !empty($themeClass) ? $themeClass : 'theme10-v1' }}">
-    @if (($storethemesetting1['enable_top_bar'] ?? 'off') == 'on' && !empty($storethemesetting1['top_bar_title']))
-        <div class="mn-topbar">{{ $storethemesetting1['top_bar_title'] }}</div>
+    @if (($storethemesetting1['enable_top_bar'] ?? 'on') == 'on' && !empty($topBarTitleText))
+        <div class="mn-topbar">{{ $topBarTitleText }}</div>
     @endif
 
     <header class="mn-header">
@@ -422,27 +475,23 @@
                 </a>
 
                 <nav class="mn-nav">
-                    <a href="{{ route('store.slug', $store->slug) }}" class="{{ request()->routeIs('store.slug') ? 'active' : '' }}">{{ __('Accueil') }}</a>
-                    <a href="{{ route('store.motos', $store->slug) }}" class="{{ request()->routeIs('store.motos', 'store.moto.detail') ? 'active' : '' }}">{{ __('Motos') }}</a>
-                    <a href="{{ route('store.slug', $store->slug) }}#marques">{{ __('Marques') }}</a>
-                    @if (!empty($page_slug_urls))
-                        @foreach ($page_slug_urls as $page_slug_url)
-                            @if ($page_slug_url->enable_page_header == 'on')
-                                <a href="{{ route('pageoption.slug', $page_slug_url->slug) }}">{{ ucfirst($page_slug_url->name) }}</a>
-                            @endif
-                        @endforeach
-                    @endif
-                    @if (($store['blog_enable'] ?? 'off') == 'on' && !empty($blog))
-                        <a href="{{ route('store.blog', $store->slug) }}">{{ __('Actualités') }}</a>
-                    @endif
+                    <a href="{{ route('store.motos', $store->slug) }}" class="{{ request()->routeIs('store.motos', 'store.brand.view', 'store.model.view', 'store.moto.detail') ? 'active' : '' }}">{{ $mn['nav_store'] ?? 'Store' }}</a>
+                    <a href="{{ route('store.slug', $store->slug) }}#univers">{{ $mn['nav_acc'] }}</a>
+                    <a href="{{ route('store.slug', $store->slug) }}#contact-footer">{{ $mn['nav_contact'] }}</a>
                 </nav>
 
                 <div class="mn-header-actions">
-                    <button type="button" class="mn-btn mn-btn-accent" onclick="mnOpenTestRide('')">
-                        <i class="fas fa-motorcycle"></i> {{ __('Demander un essai') }}
+                    <div class="mn-lang-switcher" aria-label="Language">
+                        @foreach (['fr' => 'FR', 'en' => 'EN', 'ar' => 'AR'] as $lc => $ll)
+                            <a href="{{ request()->fullUrlWithQuery(['lang' => $lc]) }}"
+                               class="mn-lang-btn {{ $currLang === $lc ? 'active' : '' }}">{{ $ll }}</a>
+                        @endforeach
+                    </div>
+                    <button type="button" class="mn-btn mn-btn-accent mn-btn-chamfer" onclick="mnOpenTestRide('')">
+                        <i class="fas fa-motorcycle"></i> {{ $mn['btn_testride'] }}
                     </button>
-                    <a href="https://wa.me/{{ $waDigits }}" target="_blank" class="mn-btn mn-btn-dark">
-                        <i class="fab fa-whatsapp"></i> {{ __('Showroom') }}
+                    <a href="tel:+{{ $waDigits }}" class="mn-btn mn-btn-dark mn-btn-chamfer">
+                        <i class="fas fa-phone-alt"></i> {{ $mn['btn_call'] }}
                     </a>
                 </div>
 
@@ -453,44 +502,55 @@
         </div>
 
         <div class="mn-mobile-drawer" id="mnMobileDrawer">
-            <a href="{{ route('store.slug', $store->slug) }}">{{ __('Accueil') }}</a>
-            <a href="{{ route('store.motos', $store->slug) }}">{{ __('Motos') }}</a>
-            <a href="{{ route('store.slug', $store->slug) }}#marques">{{ __('Marques') }}</a>
-            <div style="margin-top: 14px; display:flex; gap:8px;">
-                <button type="button" class="mn-btn mn-btn-accent" style="flex:1;" onclick="mnOpenTestRide('')">{{ __('Demander un essai') }}</button>
-                <a href="https://wa.me/{{ $waDigits }}" target="_blank" class="mn-btn mn-btn-dark" style="flex:1; color:#fff; border:none;">WhatsApp</a>
+            <a href="{{ route('store.motos', $store->slug) }}">{{ $mn['nav_store'] ?? 'Store' }}</a>
+            <a href="{{ route('store.slug', $store->slug) }}#univers">{{ $mn['nav_acc'] }}</a>
+            <a href="{{ route('store.slug', $store->slug) }}#contact-footer">{{ $mn['nav_contact'] }}</a>
+            <div style="margin-top: 12px; display:flex; gap:6px;">
+                @foreach (['fr' => 'FR', 'en' => 'EN', 'ar' => 'AR'] as $lc => $ll)
+                    <a href="{{ request()->fullUrlWithQuery(['lang' => $lc]) }}"
+                       class="mn-lang-btn {{ $currLang === $lc ? 'active' : '' }}" style="flex:1;text-align:center;border:1px solid #e5e7eb;padding:8px;">{{ $ll }}</a>
+                @endforeach
+            </div>
+            <div style="margin-top: 12px; display:flex; gap:8px;">
+                <button type="button" class="mn-btn mn-btn-accent mn-btn-chamfer" style="flex:1;" onclick="mnOpenTestRide('')">{{ $mn['btn_testride'] }}</button>
+                <a href="tel:+{{ $waDigits }}" class="mn-btn mn-btn-dark mn-btn-chamfer" style="flex:1; color:#fff; border:none;">{{ $mn['btn_call'] }}</a>
             </div>
         </div>
     </header>
 
     @yield('content')
 
-    {{-- ── DARK MOTORSPORT FOOTER (Aligned with #pills-footer in theme10) ── --}}
-    <footer class="mn-footer">
+    {{-- ── DARK MOTORSPORT FOOTER (Aligned with #pills-footer & mobi-nardo.com) ── --}}
+    <footer class="mn-footer" id="contact-footer">
         <div class="mn-container">
             <div class="mn-footer-grid">
                 <div>
                     <img src="{{ $footerLogoUrl }}" alt="{{ $store->name }}" class="mn-footer-logo"
                          onerror="this.style.display='none';">
-                    <p style="line-height: 1.7; margin: 0 0 16px;">{{ $footerDesc }}</p>
-                    @if (!empty($store->address) || !empty($store->city))
-                        <div style="font-size: 12.5px; color: rgba(255,255,255,0.6);">
-                            <i class="fas fa-map-marker-alt" style="color: var(--mn-accent); margin-right: 6px;"></i>
-                            {{ trim(($store->address ?? '') . ' ' . ($store->city ?? '')) }}
-                        </div>
-                    @endif
-                    <div style="font-size: 12.5px; color: rgba(255,255,255,0.6); margin-top: 6px;">
+                    <p style="line-height: 1.7; margin: 0 0 14px;">{{ $footerDesc }}</p>
+                    <div style="font-size: 12px; color: var(--mn-accent); font-weight: 600; margin-bottom: 12px;">
+                        {{ $mn['footer_tags'] }}
+                    </div>
+                    <div style="font-size: 12.5px; color: rgba(255,255,255,0.72); margin-bottom: 5px;">
+                        <i class="fas fa-envelope" style="color: var(--mn-accent); margin-right: 6px;"></i>
+                        {{ $mn['email'] }}
+                    </div>
+                    <div style="font-size: 12.5px; color: rgba(255,255,255,0.72); margin-bottom: 5px;">
+                        <i class="fas fa-phone-alt" style="color: var(--mn-accent); margin-right: 6px;"></i>
+                        {{ $waRaw ?: $mn['phone'] }}
+                    </div>
+                    <div style="font-size: 12.5px; color: rgba(255,255,255,0.72);">
                         <i class="fab fa-whatsapp" style="color: var(--mn-accent); margin-right: 6px;"></i>
-                        {{ $waRaw }}
+                        {{ $waRaw ?: $mn['whatsapp'] }}
                     </div>
                 </div>
 
-                {{-- Quick Link Group 1 (theme10 index 9 & 10) --}}
+                {{-- Quick Link Groups (aligned with theme10 Home-Footer-1) --}}
                 @php
                     $qlGroups = [
-                        ['hdrIdx' => 9,  'listIdx' => 10, 'nameKey' => 'homepage-header-quick-link-name-1', 'urlKey' => 'homepage-header-quick-link-1', 'fallbackTitle' => 'GAMME MOTOS'],
-                        ['hdrIdx' => 11, 'listIdx' => 12, 'nameKey' => 'homepage-header-quick-link-name-2', 'urlKey' => 'homepage-header-quick-link-2', 'fallbackTitle' => 'À PROPOS'],
-                        ['hdrIdx' => 13, 'listIdx' => 14, 'nameKey' => 'homepage-header-quick-link-name-3', 'urlKey' => 'homepage-header-quick-link-3', 'fallbackTitle' => 'SERVICES'],
+                        ['hdrIdx' => 9,  'listIdx' => 10, 'nameKey' => 'homepage-header-quick-link-name-1', 'urlKey' => 'homepage-header-quick-link-1', 'fallbackTitle' => $mn['ql1_title']],
+                        ['hdrIdx' => 11, 'listIdx' => 12, 'nameKey' => 'homepage-header-quick-link-name-2', 'urlKey' => 'homepage-header-quick-link-2', 'fallbackTitle' => $mn['ql2_title']],
+                        ['hdrIdx' => 13, 'listIdx' => 14, 'nameKey' => 'homepage-header-quick-link-name-3', 'urlKey' => 'homepage-header-quick-link-3', 'fallbackTitle' => $mn['ql3_title']],
                     ];
                 @endphp
                 @foreach ($qlGroups as $gIdx => $grp)
@@ -500,8 +560,10 @@
                         $links    = [];
                         if (!empty($grpSec[$grp['nameKey']]) && is_array($grpSec[$grp['nameKey']])) {
                             foreach ($grpSec[$grp['nameKey']] as $li => $label) {
-                                if (!empty($label)) {
-                                    $links[] = ['label' => $label, 'url' => $grpSec[$grp['urlKey']][$li] ?? '#'];
+                                $u = $grpSec[$grp['urlKey']][$li] ?? '#';
+                                // Skip unmodified placeholder links like Accessories / About us / Status -> #
+                                if (!empty($label) && !in_array(strtolower(trim($label)), ['accessories', 'about us', 'status'], true)) {
+                                    $links[] = ['label' => $label, 'url' => $u];
                                 }
                             }
                         }
@@ -514,15 +576,19 @@
                                     <li><a href="{{ $lk['url'] }}">{{ $lk['label'] }}</a></li>
                                 @endforeach
                             @elseif ($gIdx === 0)
-                                <li><a href="{{ route('store.motos', $store->slug) }}">{{ __('Toutes nos motos') }}</a></li>
-                                <li><a href="{{ route('store.slug', $store->slug) }}#marques">{{ __('Nos marques') }}</a></li>
-                                <li><a href="{{ route('store.slug', $store->slug) }}#a-la-une">{{ __('Modèles à la une') }}</a></li>
+                                <li><a href="{{ route('store.slug', $store->slug) }}">{{ $mn['nav_home'] }}</a></li>
+                                <li><a href="{{ route('store.motos', $store->slug) }}">{{ $mn['btn_all_cat'] }}</a></li>
+                                <li><a href="{{ route('store.slug', $store->slug) }}#marques">{{ $mn['nav_brands'] }}</a></li>
+                                <li><a href="{{ route('store.slug', $store->slug) }}#apropos">{{ $mn['about_title'] }}</a></li>
                             @elseif ($gIdx === 1)
-                                <li><a href="{{ route('store.slug', $store->slug) }}#chiffres">{{ __('La marque en chiffres') }}</a></li>
-                                <li><a href="{{ route('store.slug', $store->slug) }}#confiance">{{ __('Nos engagements') }}</a></li>
+                                <li><a href="{{ route('store.motos', $store->slug) }}">Mobinardo {{ $mn['nav_motos'] }}</a></li>
+                                <li><a href="{{ route('store.slug', $store->slug) }}#univers">Mobinardo {{ $mn['nav_toys'] }}</a></li>
+                                <li><a href="{{ route('store.slug', $store->slug) }}#univers">Mobinardo {{ $mn['nav_acc'] }}</a></li>
                             @else
-                                <li><a href="#" onclick="mnOpenTestRide(''); return false;">{{ __('Demander un essai') }}</a></li>
-                                <li><a href="https://wa.me/{{ $waDigits }}" target="_blank">{{ __('Contacter le showroom') }}</a></li>
+                                <li><a href="#" onclick="mnOpenTestRide(''); return false;">{{ $mn['btn_testride'] }}</a></li>
+                                <li><a href="tel:+{{ $waDigits }}">{{ $mn['btn_call'] }} : {{ $waRaw ?: $mn['phone'] }}</a></li>
+                                <li><a href="https://wa.me/{{ $waDigits }}" target="_blank">WhatsApp : {{ $waRaw ?: $mn['whatsapp'] }}</a></li>
+                                <li><a href="mailto:contact@mobi-nardo.ma">contact@mobi-nardo.ma</a></li>
                             @endif
                         </ul>
                     </div>

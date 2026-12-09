@@ -7,9 +7,14 @@ use App\Models\ChassisOrderItem;
 use App\Models\ChassisNumber;
 use App\Models\ProductVariant;
 use App\Models\Utility;
+use App\Exports\ChassisOrdersTemplateExport;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class ChassisOrderController extends Controller
@@ -39,7 +44,9 @@ class ChassisOrderController extends Controller
             'rejected'  => $orders->where('status', 'rejected')->count(),
         ];
 
-        return view('chassis_orders.index', compact('orders', 'stats'));
+        $lastOrderNumber = $orders->first() ? $orders->first()->order_number : null;
+
+        return view('chassis_orders.index', compact('orders', 'stats', 'lastOrderNumber'));
     }
 
     public function show($id)
@@ -248,7 +255,7 @@ class ChassisOrderController extends Controller
         }
     }
 
-    public function validate_order($id)
+    public function validate_order(Request $request, $id)
     {
         if (Auth::user()->type !== 'Owner' && !Auth::user()->can('Validate Orders')) {
             return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
@@ -262,13 +269,76 @@ class ChassisOrderController extends Controller
             ], 400);
         }
 
-        $order->update(['status' => 'validated']);
+        // Check if any chassis on this order still exists in /brands stock
+        $stockConflicts = [];
+        foreach ($order->items as $item) {
+            $ch = trim((string) ($item->chassis_number ?? ''));
+            if ($ch === '') continue;
+            $inStock = ChassisNumber::with('variant.category.brand')
+                ->whereRaw('LOWER(TRIM(chassis_number)) = ?', [mb_strtolower($ch)])
+                ->first();
+            if ($inStock) {
+                $var = $inStock->variant;
+                $cat = $var ? $var->category : null;
+                $br  = $cat ? $cat->brand : null;
+                $stockConflicts[] = [
+                    'chassis_number' => $inStock->chassis_number,
+                    'location'       => $inStock->location ?? 'DEPOT',
+                    'path'           => trim(implode(' → ', array_filter([
+                        $br ? $br->name : null,
+                        $cat ? $cat->name : null,
+                        $var ? $var->name : null,
+                    ]))),
+                    'record'         => $inStock,
+                ];
+            }
+        }
 
-        return response()->json([
-            'success' => true,
-            'message' => __('Commande validée et archivée avec succès'),
-            'order' => $order,
-        ]);
+        if (!empty($stockConflicts) && !$request->boolean('confirm_stock_remove')) {
+            $summary = array_map(fn($c) => [
+                'chassis_number' => $c['chassis_number'],
+                'location'       => $c['location'],
+                'path'           => $c['path'],
+            ], $stockConflicts);
+
+            return response()->json([
+                'success'        => false,
+                'stock_conflict' => true,
+                'conflicts'      => $summary,
+                'message'        => __('Attention : un ou plusieurs N° de châssis de cette facture existent encore dans le stock (/brands). Une confirmation supplémentaire est requise.'),
+            ]);
+        }
+
+        DB::beginTransaction();
+        try {
+            if (!empty($stockConflicts) && $request->boolean('confirm_stock_remove')) {
+                foreach ($stockConflicts as $sc) {
+                    $rec = $sc['record'];
+                    $var = $rec->variant;
+                    $rec->delete();
+                    if ($var) {
+                        $var->syncQuantityWithChassis();
+                    }
+                }
+            }
+
+            $order->update(['status' => 'validated']);
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'message' => !empty($stockConflicts)
+                    ? __('Commande validée et châssis retiré(s) du stock (/brands) avec succès.')
+                    : __('Commande validée et archivée avec succès'),
+                'order' => $order,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => __('Erreur: ') . $e->getMessage(),
+            ], 500);
+        }
     }
 
     public function reject($id)
@@ -288,18 +358,23 @@ class ChassisOrderController extends Controller
         DB::beginTransaction();
         try {
             foreach ($order->items as $item) {
-                // Recreate chassis number in stock
-                $chassis = ChassisNumber::create([
-                    'chassis_number' => $item->chassis_number,
-                    'variant_id' => $item->variant_id,
-                    'date' => now()->toDateString(),
-                    'location' => $item->location ?? 'DEPOT',
-                ]);
+                // Recreate chassis number in stock only if linked to a variant and not already present
+                if (!empty($item->variant_id) && !empty($item->chassis_number)) {
+                    $alreadyInStock = ChassisNumber::whereRaw('LOWER(TRIM(chassis_number)) = ?', [mb_strtolower(trim($item->chassis_number))])->exists();
+                    if (!$alreadyInStock) {
+                        ChassisNumber::create([
+                            'chassis_number' => $item->chassis_number,
+                            'variant_id' => $item->variant_id,
+                            'date' => now()->toDateString(),
+                            'location' => $item->location ?? 'DEPOT',
+                        ]);
+                    }
 
-                // Sync family quantity with restored chassis count
-                $variant = ProductVariant::find($item->variant_id);
-                if ($variant) {
-                    $variant->syncQuantityWithChassis();
+                    // Sync family quantity with restored chassis count
+                    $variant = ProductVariant::find($item->variant_id);
+                    if ($variant) {
+                        $variant->syncQuantityWithChassis();
+                    }
                 }
             }
 
@@ -393,19 +468,24 @@ class ChassisOrderController extends Controller
             ], 400);
         }
 
-        // If pending, return items to stock first
+        // If pending, return items to stock first (only if linked to a variant and not already in stock)
         if ($order->status === 'pending') {
             foreach ($order->items as $item) {
-                ChassisNumber::create([
-                    'chassis_number' => $item->chassis_number,
-                    'variant_id' => $item->variant_id,
-                    'date' => now()->toDateString(),
-                    'location' => $item->location ?? 'DEPOT',
-                ]);
+                if (!empty($item->variant_id) && !empty($item->chassis_number)) {
+                    $alreadyInStock = ChassisNumber::whereRaw('LOWER(TRIM(chassis_number)) = ?', [mb_strtolower(trim($item->chassis_number))])->exists();
+                    if (!$alreadyInStock) {
+                        ChassisNumber::create([
+                            'chassis_number' => $item->chassis_number,
+                            'variant_id' => $item->variant_id,
+                            'date' => now()->toDateString(),
+                            'location' => $item->location ?? 'DEPOT',
+                        ]);
+                    }
 
-                $variant = ProductVariant::find($item->variant_id);
-                if ($variant) {
-                    $variant->syncQuantityWithChassis();
+                    $variant = ProductVariant::find($item->variant_id);
+                    if ($variant) {
+                        $variant->syncQuantityWithChassis();
+                    }
                 }
             }
         }
@@ -417,5 +497,521 @@ class ChassisOrderController extends Controller
             'success' => true,
             'message' => __('Commande supprimée avec succès'),
         ]);
+    }
+
+    // ==================== Admin PIN-Protected Excel Invoice Import ====================
+
+    private function canImportInvoices(): bool
+    {
+        return in_array(Auth::user()->type, ['Owner', 'admin', 'super admin'], true)
+            || Auth::user()->can('Manage Orders')
+            || Auth::user()->can('Create Order');
+    }
+
+    private function checkImportPin(?string $pin): bool
+    {
+        $expected = (string) (config('app.chassis_edit_pin') ?: env('CHASSIS_EDIT_PIN', '1234'));
+        $provided = trim((string) $pin);
+        return $provided !== '' && hash_equals($expected, $provided);
+    }
+
+    public function verifyImportPin(Request $request)
+    {
+        if (!$this->canImportInvoices()) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+        if (!$this->checkImportPin($request->input('pin'))) {
+            return response()->json(['success' => false, 'message' => __('Code PIN incorrect.')], 422);
+        }
+
+        $storeId = Auth::user()->current_store;
+        $lastOrder = ChassisOrder::where('store_id', $storeId)->orderBy('order_number', 'desc')->first();
+
+        return response()->json([
+            'success'           => true,
+            'last_order_number' => $lastOrder ? $lastOrder->order_number : null,
+            'next_order_number' => ChassisOrder::generateOrderNumber(),
+        ]);
+    }
+
+    public function downloadImportTemplate()
+    {
+        if (!$this->canImportInvoices()) {
+            return redirect()->back()->with('error', __('Permission denied.'));
+        }
+        return Excel::download(new ChassisOrdersTemplateExport(), 'Modele_Import_Factures.xlsx');
+    }
+
+    public function previewImport(Request $request)
+    {
+        if (!$this->canImportInvoices()) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+        if (!$this->checkImportPin($request->input('pin'))) {
+            return response()->json(['success' => false, 'message' => __('Code PIN incorrect ou expiré.')], 422);
+        }
+
+        $validator = \Validator::make($request->all(), [
+            'import_file' => 'required|file|mimes:xlsx,xls,csv,txt',
+        ], [
+            'import_file.mimes' => __('Format non accepté ! Utilisez un fichier XLSX, XLS ou CSV.'),
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'message' => $validator->errors()->first()], 422);
+        }
+
+        try {
+            $sheets = Excel::toArray([], $request->file('import_file'));
+            $parsed = $this->parseInvoiceWorkbook($sheets);
+            if ($parsed === null) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('En-têtes introuvables. Colonnes attendues : DATE, N° FACT, Nom du client, N° CIN, N° CHÂSSIS, FAMILLE, COULEUR, PRIX.'),
+                ], 422);
+            }
+
+            $storeId = Auth::user()->current_store;
+            $existingOrders = ChassisOrder::where('store_id', $storeId)
+                ->pluck('order_number')
+                ->map(fn($n) => strtoupper(trim((string) $n)))
+                ->flip()
+                ->all();
+
+            // Determine highest numeric order sequence in DB (e.g. N1992/26 -> 1992, suffix 26)
+            $lastOrderRow = ChassisOrder::where('store_id', $storeId)->orderBy('order_number', 'desc')->first();
+            $lastOrderNum = $lastOrderRow ? $lastOrderRow->order_number : null;
+            $lastSeq = 0;
+            $yearSuffix = now()->format('y');
+            if ($lastOrderNum && preg_match('/^N?(\d+)\/(\d{2})$/i', $lastOrderNum, $lm)) {
+                $lastSeq = (int) $lm[1];
+                $yearSuffix = $lm[2];
+            }
+
+            // Load all current /brands stock chassis keyed by lowercase chassis number
+            $stockIndex = [];
+            ChassisNumber::with('variant.category.brand')->get()->each(function ($ch) use (&$stockIndex) {
+                $k = mb_strtolower(trim((string) $ch->chassis_number));
+                if ($k !== '') {
+                    $var = $ch->variant;
+                    $cat = $var ? $var->category : null;
+                    $br  = $cat ? $cat->brand : null;
+                    $stockIndex[$k] = [
+                        'id'       => $ch->id,
+                        'chassis'  => $ch->chassis_number,
+                        'location' => $ch->location ?? 'DEPOT',
+                        'date'     => $ch->date,
+                        'path'     => trim(implode(' → ', array_filter([
+                            $br ? $br->name : null,
+                            $cat ? $cat->name : null,
+                            $var ? $var->name : null,
+                        ]))),
+                    ];
+                }
+            });
+
+            $newRows = [];
+            $existingCount = 0;
+            $stockConflictCount = 0;
+            $incompleteCount = 0;
+            $seenFactInFile = [];
+            $newSeqNumbers = [];
+
+            foreach ($parsed['rows'] as $r) {
+                $normFact = $r['order_number'];
+                $factKey  = strtoupper($normFact);
+
+                // Skip rows already in DB
+                if ($factKey !== '' && isset($existingOrders[$factKey])) {
+                    $existingCount++;
+                    continue;
+                }
+
+                // Track sequence numbers for gap detection
+                if (preg_match('/^N(\d+)\/' . preg_quote($yearSuffix, '/') . '$/i', $normFact, $sm)) {
+                    $newSeqNumbers[] = (int) $sm[1];
+                }
+
+                // Missing fields detection
+                $missing = [];
+                if ($r['date'] === null)        $missing[] = 'Date';
+                if ($normFact === '')           $missing[] = 'N° Facture';
+                if ($r['customer_name'] === '') $missing[] = 'Client';
+                if ($r['chassis_number'] === '') $missing[] = 'N° Châssis';
+                if ($r['family_name'] === '')   $missing[] = 'Famille';
+                if ($r['price'] <= 0)           $missing[] = 'Prix';
+
+                if ($factKey !== '' && isset($seenFactInFile[$factKey])) {
+                    $missing[] = 'Doublon N° Fact (ligne #' . $seenFactInFile[$factKey] . ')';
+                } elseif ($factKey !== '') {
+                    $seenFactInFile[$factKey] = $r['row'];
+                }
+
+                // Check against /brands stock
+                $chKey = mb_strtolower($r['chassis_number']);
+                $stockHit = ($chKey !== '' && isset($stockIndex[$chKey])) ? $stockIndex[$chKey] : null;
+                if ($stockHit) {
+                    $stockConflictCount++;
+                }
+
+                $isIncomplete = !empty($missing);
+                if ($isIncomplete) {
+                    $incompleteCount++;
+                }
+
+                // Default checked = true if has at least order_number + (client or chassis)
+                $defaultSelected = ($normFact !== '' && ($r['customer_name'] !== '' || $r['chassis_number'] !== ''));
+
+                $newRows[] = array_merge($r, [
+                    'missing_fields'   => $missing,
+                    'is_incomplete'    => $isIncomplete,
+                    'in_brands_stock'  => $stockHit !== null,
+                    'stock_info'       => $stockHit,
+                    'default_selected' => $defaultSelected,
+                ]);
+            }
+
+            // Detect missing invoice sequence numbers between last DB order and max file order
+            $missingSequence = [];
+            if ($lastSeq > 0 && !empty($newSeqNumbers)) {
+                $maxNewSeq = max($newSeqNumbers);
+                $presentMap = array_flip($newSeqNumbers);
+                for ($n = $lastSeq + 1; $n <= $maxNewSeq; $n++) {
+                    $cand = 'N' . $n . '/' . $yearSuffix;
+                    if (!isset($presentMap[$n]) && !isset($existingOrders[strtoupper($cand)])) {
+                        $missingSequence[] = $cand;
+                    }
+                }
+            }
+
+            return response()->json([
+                'success'              => true,
+                'file_name'            => $request->file('import_file')->getClientOriginalName(),
+                'last_order_number'    => $lastOrderNum,
+                'existing_count'       => $existingCount,
+                'new_count'            => count($newRows),
+                'stock_conflict_count' => $stockConflictCount,
+                'incomplete_count'     => $incompleteCount,
+                'missing_sequence'     => $missingSequence,
+                'rows'                 => $newRows,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => __('Erreur lors de l\'analyse du fichier : ') . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function confirmImport(Request $request)
+    {
+        if (!$this->canImportInvoices()) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+        if (!$this->checkImportPin($request->input('pin'))) {
+            return response()->json(['success' => false, 'message' => __('Code PIN incorrect.')], 422);
+        }
+
+        $rows = $request->input('rows', []);
+        if (!is_array($rows) || empty($rows)) {
+            return response()->json(['success' => false, 'message' => __('Aucune facture sélectionnée à importer.')], 422);
+        }
+
+        $stockAction = $request->input('stock_action', 'keep_warn'); // keep_warn | remove_stock | skip_stock
+        $stockAck    = $request->boolean('stock_conflict_acknowledged');
+
+        $storeId = Auth::user()->current_store;
+        $userId  = Auth::id();
+
+        // Pre-verify if any selected row has a /brands stock conflict and acknowledgment wasn't checked
+        $hasSelectedStockConflict = false;
+        foreach ($rows as $r) {
+            $ch = trim((string) ($r['chassis_number'] ?? ''));
+            if ($ch !== '' && ChassisNumber::whereRaw('LOWER(TRIM(chassis_number)) = ?', [mb_strtolower($ch)])->exists()) {
+                $hasSelectedStockConflict = true;
+                break;
+            }
+        }
+        if ($hasSelectedStockConflict && !$stockAck) {
+            return response()->json([
+                'success' => false,
+                'message' => __('Veuillez cocher la case de validation supplémentaire pour les N° de châssis déjà présents dans le stock (/brands).'),
+            ], 422);
+        }
+
+        $imported = 0;
+        $skippedDuplicate = 0;
+        $skippedStock = 0;
+        $removedFromStock = 0;
+        $flaggedInStock = 0;
+
+        DB::beginTransaction();
+        try {
+            foreach ($rows as $r) {
+                $orderNum = strtoupper(trim((string) ($r['order_number'] ?? '')));
+                if ($orderNum === '') {
+                    $orderNum = ChassisOrder::generateOrderNumber();
+                } elseif (!str_starts_with($orderNum, 'N')) {
+                    $orderNum = 'N' . $orderNum;
+                }
+
+                // Never duplicate an existing order number
+                if (ChassisOrder::where('store_id', $storeId)->whereRaw('UPPER(TRIM(order_number)) = ?', [$orderNum])->exists()) {
+                    $skippedDuplicate++;
+                    continue;
+                }
+
+                $chassisNo = preg_replace('/[\x{00A0}\s]+/u', '', trim((string) ($r['chassis_number'] ?? '')));
+                $stockRec = null;
+                if ($chassisNo !== '') {
+                    $stockRec = ChassisNumber::with('variant.category.brand')
+                        ->whereRaw('LOWER(TRIM(chassis_number)) = ?', [mb_strtolower($chassisNo)])
+                        ->first();
+                }
+
+                if ($stockRec && $stockAction === 'skip_stock') {
+                    $skippedStock++;
+                    continue;
+                }
+
+                $customerName = trim((string) ($r['customer_name'] ?? ''));
+                $rawDoc       = trim((string) ($r['doc_number'] ?? ''));
+                $docType      = 'CIN';
+                $docNumber    = $rawDoc;
+                if (preg_match('/^RC\s*:?\s*(.+)$/i', $rawDoc, $dm)) {
+                    $docType   = 'RC';
+                    $docNumber = trim($dm[1]);
+                } elseif (preg_match('/^ICE\s*:?\s*(.+)$/i', $rawDoc, $dm)) {
+                    $docType   = 'ICE';
+                    $docNumber = trim($dm[1]);
+                }
+
+                $familyName = trim((string) ($r['family_name'] ?? ''));
+                $color      = trim((string) ($r['color'] ?? ''));
+                $price      = max(0, (float) ($r['price'] ?? 0));
+                $orderDate  = !empty($r['date']) ? Carbon::parse($r['date']) : now();
+
+                $noteParts = [];
+                if ($color !== '') {
+                    $noteParts[] = 'Couleur: ' . $color;
+                }
+                if ($stockRec && $stockAction === 'keep_warn') {
+                    $noteParts[] = '⚠ ALERTE STOCK (/brands) : N° châssis encore en stock (' . ($stockRec->location ?? 'DEPOT') . ') — validation requise';
+                    $flaggedInStock++;
+                } elseif ($stockRec && $stockAction === 'remove_stock') {
+                    $noteParts[] = 'Retiré automatiquement du stock (/brands) à l\'import';
+                }
+
+                $order = new ChassisOrder();
+                $order->order_number   = $orderNum;
+                $order->customer_name  = $customerName !== '' ? $customerName : null;
+                $order->doc_type       = $docNumber !== '' ? $docType : null;
+                $order->doc_number     = $docNumber !== '' ? $docNumber : null;
+                $order->total_price    = $price;
+                $order->discount       = 0;
+                $order->tva            = 0;
+                $order->status         = 'pending'; // Always En attente for admin validation
+                $order->user_id        = $userId;
+                $order->store_id       = $storeId;
+                $order->notes          = !empty($noteParts) ? implode(' | ', $noteParts) : null;
+                $order->created_at     = $orderDate;
+                $order->updated_at     = now();
+                $order->save();
+
+                // Resolve hierarchy metadata from stock record if available
+                $brandName = '';
+                $modelName = $familyName;
+                $variantId = null;
+                $chassisId = null;
+                $location  = 'SHOW-ROOM';
+
+                if ($stockRec) {
+                    $chassisId = $stockRec->id;
+                    $variantId = $stockRec->variant_id;
+                    $location  = $stockRec->location ?? 'SHOW-ROOM';
+                    $var = $stockRec->variant;
+                    $cat = $var ? $var->category : null;
+                    $br  = $cat ? $cat->brand : null;
+                    $brandName = $br ? $br->name : '';
+                    $modelName = $cat ? $cat->name : $familyName;
+                    if ($familyName === '' && $var) {
+                        $familyName = $var->name;
+                    }
+
+                    if ($stockAction === 'remove_stock') {
+                        $stockRec->delete();
+                        if ($var) {
+                            $var->syncQuantityWithChassis();
+                        }
+                        $removedFromStock++;
+                    }
+                }
+
+                if ($chassisNo !== '' || $familyName !== '' || $price > 0) {
+                    ChassisOrderItem::create([
+                        'chassis_order_id'  => $order->id,
+                        'chassis_number_id' => $chassisId,
+                        'variant_id'        => $variantId,
+                        'chassis_number'    => $chassisNo,
+                        'brand_name'        => $brandName,
+                        'model_name'        => $modelName,
+                        'family_name'       => $familyName . ($color !== '' ? ' (' . $color . ')' : ''),
+                        'price'             => $price,
+                        'location'          => $location,
+                    ]);
+                }
+
+                $imported++;
+            }
+
+            DB::commit();
+
+            $msg = __(':count facture(s) importée(s) avec le statut « En attente ».', ['count' => $imported]);
+            if ($skippedDuplicate > 0) $msg .= ' ' . __(':count doublon(s) ignoré(s).', ['count' => $skippedDuplicate]);
+            if ($skippedStock > 0)     $msg .= ' ' . __(':count ignorée(s) (châssis en stock).', ['count' => $skippedStock]);
+            if ($removedFromStock > 0) $msg .= ' ' . __(':count châssis retiré(s) du stock (/brands).', ['count' => $removedFromStock]);
+            if ($flaggedInStock > 0)   $msg .= ' ' . __(':count marquée(s) en alerte stock pour validation.', ['count' => $flaggedInStock]);
+
+            return response()->json([
+                'success'  => true,
+                'imported' => $imported,
+                'message'  => $msg,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => __('Erreur lors de l\'importation : ') . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    private function parseInvoiceWorkbook(array $sheets): ?array
+    {
+        foreach ($sheets as $sheetRows) {
+            if (empty($sheetRows)) continue;
+            $colMap = null;
+            $startIdx = 0;
+
+            foreach ($sheetRows as $idx => $row) {
+                $map = $this->mapInvoiceHeaders($row);
+                if ($map !== null) {
+                    $colMap = $map;
+                    $startIdx = $idx + 1;
+                    break;
+                }
+            }
+            if ($colMap === null) continue;
+
+            $parsedRows = [];
+            for ($i = $startIdx; $i < count($sheetRows); $i++) {
+                $row = $sheetRows[$i];
+                $nonEmpty = array_filter($row, fn($v) => $v !== null && trim((string) $v) !== '');
+                if (empty($nonEmpty)) continue;
+
+                $rawDate   = isset($colMap['date']) ? ($row[$colMap['date']] ?? null) : null;
+                $rawFact   = isset($colMap['fact']) ? trim((string) ($row[$colMap['fact']] ?? '')) : '';
+                $client    = isset($colMap['client']) ? trim((string) ($row[$colMap['client']] ?? '')) : '';
+                $cin       = isset($colMap['cin']) ? trim((string) ($row[$colMap['cin']] ?? '')) : '';
+                $rawCh     = isset($colMap['chassis']) ? ($row[$colMap['chassis']] ?? '') : '';
+                $chassis   = preg_replace('/[\x{00A0}\s]+/u', '', trim((string) $rawCh));
+                $famille   = isset($colMap['famille']) ? trim((string) ($row[$colMap['famille']] ?? '')) : '';
+                $couleur   = isset($colMap['couleur']) ? trim((string) ($row[$colMap['couleur']] ?? '')) : '';
+                $rawPrice  = isset($colMap['prix']) ? ($row[$colMap['prix']] ?? 0) : 0;
+
+                // Normalize invoice number: "1993/26" -> "N1993/26"
+                $cleanFact = preg_replace('/\s+/', '', $rawFact);
+                if ($cleanFact !== '' && !preg_match('/^N/i', $cleanFact)) {
+                    $cleanFact = 'N' . $cleanFact;
+                }
+                $cleanFact = strtoupper($cleanFact);
+
+                // Parse price cleanly (strip spaces / MAD / comma decimals)
+                $priceNum = is_numeric($rawPrice)
+                    ? (float) $rawPrice
+                    : (float) preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string) $rawPrice));
+
+                $parsedRows[] = [
+                    'row'            => $i + 1,
+                    'date'           => $this->parseInvoiceDate($rawDate),
+                    'raw_date'       => is_scalar($rawDate) ? trim((string) $rawDate) : '',
+                    'order_number'   => $cleanFact,
+                    'customer_name'  => $client,
+                    'doc_number'     => $cin,
+                    'chassis_number' => $chassis,
+                    'family_name'    => $famille,
+                    'color'          => $couleur,
+                    'price'          => $priceNum,
+                ];
+            }
+
+            return ['map' => $colMap, 'rows' => $parsedRows];
+        }
+        return null;
+    }
+
+    private function mapInvoiceHeaders(array $row): ?array
+    {
+        $map = [];
+        foreach ($row as $idx => $val) {
+            $k = mb_strtolower(trim((string) $val));
+            $k = strtr($k, ['à'=>'a','â'=>'a','ä'=>'a','é'=>'e','è'=>'e','ê'=>'e','ë'=>'e','î'=>'i','ï'=>'i','ô'=>'o','ö'=>'o','û'=>'u','ù'=>'u','ü'=>'u','ç'=>'c']);
+            $k = preg_replace('/[^a-z]/', '', $k);
+            if ($k === '') continue;
+
+            if (Str::contains($k, 'date')) {
+                $map['date'] = $idx;
+            } elseif (Str::contains($k, 'fact') || Str::contains($k, 'commande') || Str::contains($k, 'order')) {
+                $map['fact'] = $idx;
+            } elseif (Str::contains($k, 'client') || Str::contains($k, 'nom')) {
+                $map['client'] = $idx;
+            } elseif (Str::contains($k, 'cin') || Str::contains($k, 'doc') || Str::contains($k, 'ice')) {
+                $map['cin'] = $idx;
+            } elseif (Str::contains($k, 'chassis')) {
+                $map['chassis'] = $idx;
+            } elseif (Str::contains($k, 'famille') || Str::contains($k, 'modele') || Str::contains($k, 'designation')) {
+                $map['famille'] = $idx;
+            } elseif (Str::contains($k, 'couleur') || Str::contains($k, 'color')) {
+                $map['couleur'] = $idx;
+            } elseif (Str::contains($k, 'prix') || Str::contains($k, 'price') || Str::contains($k, 'total') || Str::contains($k, 'montant')) {
+                $map['prix'] = $idx;
+            }
+        }
+        return (isset($map['fact']) && isset($map['chassis'])) ? $map : null;
+    }
+
+    private function parseInvoiceDate($value): ?string
+    {
+        if ($value === null) return null;
+        if ($value instanceof \DateTimeInterface) return $value->format('Y-m-d');
+        $str = trim((string) $value);
+        if ($str === '') return null;
+
+        if (is_numeric($str)) {
+            $num = (float) $str;
+            if ($num > 20000 && $num < 90000) {
+                try {
+                    return ExcelDate::excelToDateTimeObject($num, new \DateTimeZone('UTC'))->format('Y-m-d');
+                } catch (\Exception $e) {}
+            }
+        }
+        if (preg_match('/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/', $str, $m)) {
+            if (checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                return sprintf('%04d-%02d-%02d', (int) $m[1], (int) $m[2], (int) $m[3]);
+            }
+        }
+        if (preg_match('/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/', $str, $m)) {
+            $p1 = (int) $m[1]; $p2 = (int) $m[2]; $y = (int) $m[3];
+            if ($y < 100) $y += 2000;
+            if ($p1 > 12 && $p2 <= 12 && checkdate($p2, $p1, $y)) return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            if ($p2 > 12 && $p1 <= 12 && checkdate($p1, $p2, $y)) return sprintf('%04d-%02d-%02d', $y, $p1, $p2);
+            if (checkdate($p2, $p1, $y)) return sprintf('%04d-%02d-%02d', $y, $p2, $p1);
+            if (checkdate($p1, $p2, $y)) return sprintf('%04d-%02d-%02d', $y, $p1, $p2);
+        }
+        try {
+            return Carbon::parse($str)->format('Y-m-d');
+        } catch (\Exception $e) {
+            return null;
+        }
     }
 }
