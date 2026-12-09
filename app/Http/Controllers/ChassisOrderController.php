@@ -112,8 +112,9 @@ class ChassisOrderController extends Controller
 
                 $totalPrice += $item['price'];
 
-                // Remove chassis from stock (quantity already decremented in addToPosCart)
+                // Remove chassis from stock and sync family quantity with remaining chassis
                 $chassis->delete();
+                $variant->syncQuantityWithChassis();
             }
 
             $tva = $request->tva ?? 0;
@@ -295,10 +296,10 @@ class ChassisOrderController extends Controller
                     'location' => $item->location ?? 'DEPOT',
                 ]);
 
-                // Increment family quantity
+                // Sync family quantity with restored chassis count
                 $variant = ProductVariant::find($item->variant_id);
                 if ($variant) {
-                    $variant->increment('quantity');
+                    $variant->syncQuantityWithChassis();
                 }
             }
 
@@ -404,7 +405,7 @@ class ChassisOrderController extends Controller
 
                 $variant = ProductVariant::find($item->variant_id);
                 if ($variant) {
-                    $variant->increment('quantity');
+                    $variant->syncQuantityWithChassis();
                 }
             }
         }

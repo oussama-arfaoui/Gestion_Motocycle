@@ -169,6 +169,87 @@
                                             </div>
                                         </div>
                                     </div>
+                                    @if ($theme == 'theme10')
+                                        <div class="col-lg-12 mt-2">
+                                            <div class="d-flex mb-3 align-items-center justify-content-between">
+                                                <h4 class="mb-0">
+                                                    <i class="ti ti-video me-1 text-primary"></i>{{ __('Vidéo Hero, Contact & Chiffres Clés (Vitrine)') }}
+                                                </h4>
+                                                <div class="form-check form-switch custom-switch-v1">
+                                                    <input type="checkbox" class="form-check-input input-primary"
+                                                        name="enable_hero_video" id="enable_hero_video"
+                                                        {{ (!empty($storethemesetting['enable_hero_video']) && $storethemesetting['enable_hero_video'] == 'on') ? 'checked="checked"' : '' }}>
+                                                </div>
+                                            </div>
+                                            <div class="card border border-primary shadow-none">
+                                                <div class="card-body p-3">
+                                                    <div class="row g-3">
+                                                        <div class="col-md-5">
+                                                            <label class="col-form-label fw-semibold">{{ __('Lien Vidéo Hero (YouTube / Vimeo / MP4)') }}</label>
+                                                            <input type="text" class="form-control" name="hero_video_url"
+                                                                value="{{ $storethemesetting['hero_video_url'] ?? '' }}"
+                                                                placeholder="https://www.youtube.com/watch?v=... ou .mp4">
+                                                            <small class="text-muted">{{ __('S\'affiche en arrière-plan du Hero si la vidéo est activée.') }}</small>
+                                                        </div>
+                                                        <div class="col-md-4">
+                                                            <label class="col-form-label fw-semibold">{{ __('Ou importer une vidéo Hero (MP4/WebM)') }}</label>
+                                                            <input type="file" class="form-control" name="hero_video_file" accept="video/mp4,video/webm">
+                                                            @if (!empty($storethemesetting['hero_video_file']))
+                                                                <div class="small mt-1 d-flex align-items-center justify-content-between">
+                                                                    <a href="{{ \App\Models\Utility::get_file('uploads/theme10/video/' . $storethemesetting['hero_video_file']) }}" target="_blank" class="text-primary text-truncate">
+                                                                        <i class="ti ti-player-play me-1"></i>{{ $storethemesetting['hero_video_file'] }}
+                                                                    </a>
+                                                                    <label class="ms-2 text-danger mb-0" style="cursor:pointer;">
+                                                                        <input type="checkbox" name="remove_hero_video_file" value="1"> {{ __('Supprimer') }}
+                                                                    </label>
+                                                                </div>
+                                                            @endif
+                                                        </div>
+                                                        <div class="col-md-3">
+                                                            <label class="col-form-label fw-semibold">{{ __('Numéro WhatsApp (Essai / Contact)') }}</label>
+                                                            <input type="text" class="form-control" name="store_whatsapp"
+                                                                value="{{ $storethemesetting['store_whatsapp'] ?? ($store->whatsapp_number ?? '+212664351312') }}"
+                                                                placeholder="+212664351312">
+                                                        </div>
+                                                    </div>
+
+                                                    <hr class="my-3">
+                                                    <div class="d-flex align-items-center justify-content-between mb-2">
+                                                        <span class="fw-semibold">{{ __('Section "La Marque en Chiffres" (4 compteurs)') }}</span>
+                                                        <div class="form-check form-switch custom-switch-v1 mb-0">
+                                                            <input type="checkbox" class="form-check-input input-primary"
+                                                                name="enable_brand_stats" id="enable_brand_stats"
+                                                                {{ (!isset($storethemesetting['enable_brand_stats']) || $storethemesetting['enable_brand_stats'] == 'on') ? 'checked="checked"' : '' }}>
+                                                        </div>
+                                                    </div>
+                                                    <div class="row g-2">
+                                                        @php
+                                                            $defaultStats = [
+                                                                1 => ['val' => '2020', 'lbl' => 'Année de création'],
+                                                                2 => ['val' => '150+', 'lbl' => 'Motos livrées'],
+                                                                3 => ['val' => '10+', 'lbl' => 'Marques partenaires'],
+                                                                4 => ['val' => '100%', 'lbl' => 'Garantie & SAV'],
+                                                            ];
+                                                        @endphp
+                                                        @foreach ($defaultStats as $si => $ds)
+                                                            <div class="col-md-3">
+                                                                <div class="p-2 rounded border bg-light">
+                                                                    <input type="text" class="form-control form-control-sm mb-1 fw-bold"
+                                                                        name="stat_{{ $si }}_val"
+                                                                        value="{{ $storethemesetting['stat_' . $si . '_val'] ?? $ds['val'] }}"
+                                                                        placeholder="{{ $ds['val'] }}">
+                                                                    <input type="text" class="form-control form-control-sm"
+                                                                        name="stat_{{ $si }}_lbl"
+                                                                        value="{{ $storethemesetting['stat_' . $si . '_lbl'] ?? $ds['lbl'] }}"
+                                                                        placeholder="{{ $ds['lbl'] }}">
+                                                                </div>
+                                                            </div>
+                                                        @endforeach
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    @endif
                                 @endif
                                 @foreach ($getStoreThemeSetting as $json_key => $section)
                                     @php

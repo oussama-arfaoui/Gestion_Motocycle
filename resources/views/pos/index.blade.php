@@ -22,15 +22,104 @@
 <li class="breadcrumb-item active" aria-current="page">{{ __('Pos') }}</li>
 @endsection
 
-@push('styles')
+@push('css')
 <style>
-.chassis-card {
-    transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+#pos-hierarchy-content .col-md-6.col-lg-4 .card {
+    cursor: pointer;
+    border: 1.5px solid #e2e8f0 !important;
+    border-radius: 12px;
+    background: #ffffff;
+    transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    position: relative;
+    overflow: hidden;
 }
-.chassis-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1) !important;
+
+#pos-hierarchy-content .col-md-6.col-lg-4 .card .ti-chevron-right {
+    transition: transform 0.18s ease, color 0.18s ease;
 }
+
+/* Hover states by hierarchy level */
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card:hover {
+    transform: translateY(-3px);
+    background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+    border-color: #ff6500 !important;
+    box-shadow: 0 8px 20px rgba(255, 101, 0, 0.18) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card:hover h6,
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card:hover .ti-chevron-right {
+    color: #ea580c !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card:hover .ti-chevron-right {
+    transform: translateX(4px);
+}
+
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card:hover {
+    transform: translateY(-3px);
+    background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+    border-color: #2563eb !important;
+    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.16) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card:hover h6,
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card:hover .ti-chevron-right {
+    color: #1d4ed8 !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card:hover .ti-chevron-right {
+    transform: translateX(4px);
+}
+
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card:hover {
+    transform: translateY(-3px);
+    background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+    border-color: #10b981 !important;
+    box-shadow: 0 8px 20px rgba(16, 185, 129, 0.16) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card:hover h6,
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card:hover .ti-chevron-right {
+    color: #047857 !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card:hover .ti-chevron-right {
+    transform: translateX(4px);
+}
+
+#pos-hierarchy-content .col-md-6.col-lg-4 .chassis-card:hover {
+    transform: translateY(-3px);
+    background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+    border-color: #0284c7 !important;
+    box-shadow: 0 8px 20px rgba(2, 132, 199, 0.16) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .chassis-card:hover h6 {
+    color: #0369a1 !important;
+}
+
+/* Click / Active & Selected highlight */
+#pos-hierarchy-content .col-md-6.col-lg-4 .card:active {
+    transform: scale(0.98);
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card:active,
+#pos-hierarchy-content .col-md-6.col-lg-4 .brand-card.pos-card-active {
+    background: linear-gradient(135deg, #ffedd5 0%, #fed7aa 100%) !important;
+    border-color: #ea580c !important;
+    box-shadow: 0 0 0 3px rgba(255, 101, 0, 0.25) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card:active,
+#pos-hierarchy-content .col-md-6.col-lg-4 .model-card.pos-card-active {
+    background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%) !important;
+    border-color: #1d4ed8 !important;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card:active,
+#pos-hierarchy-content .col-md-6.col-lg-4 .family-card.pos-card-active {
+    background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%) !important;
+    border-color: #059669 !important;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22) !important;
+}
+#pos-hierarchy-content .col-md-6.col-lg-4 .chassis-card:active,
+#pos-hierarchy-content .col-md-6.col-lg-4 .chassis-card.pos-card-active {
+    background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%) !important;
+    border-color: #0284c7 !important;
+    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.22) !important;
+}
+
 .chassis-card .btn-primary {
     min-width: 100px;
     padding: 0.5rem 1rem;
@@ -1487,7 +1576,7 @@
                                         <i class="ti ti-folders me-3 text-success" style="font-size: 2rem;"></i>
                                         <div class="flex-grow-1">
                                             <h6 class="mb-1 fw-bold">${family.name}</h6>
-                                            <small class="text-muted">{{ __('Famille') }} • {{ __('Quantité') }}: ${family.quantity || 0}</small>
+                                            <small class="text-muted">{{ __('Famille') }} • {{ __('Quantité') }}: ${Math.max(0, Number(family.quantity ?? 0))}</small>
                                         </div>
                                         <div class="ms-2">
                                             <i class="ti ti-chevron-right text-muted"></i>
@@ -1543,7 +1632,7 @@
             .then(data => {
                 const variant = data.variant;
                 const products = data.products || [];
-                const totalQty = variant ? variant.quantity : 0;
+                const totalQty = products.length > 0 ? products.length : Math.max(0, Number(variant ? variant.quantity : 0));
 
                 let html = '';
 
@@ -2413,6 +2502,17 @@
         });
         document.getElementById('reloadPayModalDebts')?.addEventListener('click', function() {
             loadPayModalDebts();
+        });
+
+        // Highlight clicked card inside #pos-hierarchy-content (.col-md-6.col-lg-4)
+        document.getElementById('pos-hierarchy-content')?.addEventListener('click', function(e) {
+            const card = e.target.closest('.col-md-6.col-lg-4 .card');
+            if (!card) return;
+            const level = card.closest('.hierarchy-level');
+            if (level) {
+                level.querySelectorAll('.card.pos-card-active').forEach(c => c.classList.remove('pos-card-active'));
+            }
+            card.classList.add('pos-card-active');
         });
 
     </script>

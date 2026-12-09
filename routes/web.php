@@ -337,6 +337,8 @@ Route::group(['middleware' => ['verified']], function () {
         Route::get('/families/{id}/edit', [BrandController::class, 'editFamily'])->name('families.edit');
         Route::post('/families/{id}/update', [BrandController::class, 'updateFamily'])->name('families.update');
         Route::delete('/families/{id}/delete', [BrandController::class, 'deleteFamily'])->name('families.delete');
+        Route::get('/families/{id}/moto-details', [BrandController::class, 'getMotoDetails'])->name('families.moto-details.get');
+        Route::post('/families/{id}/moto-details', [BrandController::class, 'saveMotoDetails'])->name('families.moto-details.save');
         
         // Chassis CRUD routes
         Route::get('/chassis/{id}/edit', [BrandController::class, 'editChassis'])->name('chassis.edit');
@@ -544,6 +546,10 @@ Route::get('store-blog/{slug?}', [StoreController::class, 'StoreBlog'])->name('s
 Route::get('store-blog-view/{slug?}/blog/{id}', [StoreController::class, 'StoreBlogView'])->name('store.store_blog_view');
 
 Route::get('store/{slug?}', [StoreController::class, 'storeSlug'])->name('store.slug')->middleware(['XSS','DomainCheck']);
+Route::get('store/{slug}/motos', [StoreController::class, 'motoCatalog'])->name('store.motos')->middleware(['XSS','DomainCheck']);
+Route::get('store/{slug}/marque/{brandId}', [StoreController::class, 'brandView'])->name('store.brand.view')->middleware(['XSS','DomainCheck']);
+Route::get('store/{slug}/modele/{modelId}', [StoreController::class, 'modelView'])->name('store.model.view')->middleware(['XSS','DomainCheck']);
+Route::get('store/{slug}/moto/{variantId}', [StoreController::class, 'motoDetail'])->name('store.moto.detail')->middleware(['XSS','DomainCheck']);
 Route::get('store/{slug?}/categorie/{name?}', [StoreController::class, 'product'])->name('store.categorie.product')->middleware('XSS');
 Route::get('user-cart-item/{slug?}/cart/{product_id?}/{quantity?}/{variant_id?}', [StoreController::class, 'StoreCart'])->name('store.cart');
 Route::get('user-address/{slug?}/useraddress', [StoreController::class, 'userAddress'])->name('user-address.useraddress');

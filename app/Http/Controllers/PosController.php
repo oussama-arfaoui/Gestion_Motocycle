@@ -544,7 +544,16 @@ class PosController extends Controller
 
     public function getPosFamilies($modelId)
     {
-        $families = \App\Models\ProductVariant::where('category_id', $modelId)->with('chassisNumbers')->get();
+        $families = \App\Models\ProductVariant::where('category_id', $modelId)
+            ->with('chassisNumbers')
+            ->get()
+            ->map(function ($family) {
+                $chassisCount = $family->chassisNumbers->count();
+                $family->quantity = $family->available_quantity;
+                $family->chassis_count = $chassisCount;
+                return $family;
+            });
+
         return response()->json(['families' => $families]);
     }
 
@@ -567,12 +576,15 @@ class PosController extends Controller
             ];
         });
 
+        $availableQty = $variant->available_quantity;
+
         return response()->json([
             'products' => $products,
             'variant' => [
                 'id' => $variant->id,
                 'name' => $variant->name,
-                'quantity' => $variant->quantity ?? 0,
+                'quantity' => $availableQty,
+                'chassis_count' => $variant->chassisNumbers->count(),
                 'price' => (float)($variant->price ?? 0),
                 'price_formatted' => \App\Models\Utility::priceFormat($variant->price ?? 0),
             ]
@@ -661,9 +673,8 @@ class PosController extends Controller
             }
         }
 
-        // Update family quantity
-        $variant->quantity = $variant->quantity - count($selectedChassis);
-        $variant->save();
+        // Note: stock quantity is synced when the order is actually created in ChassisOrderController::store()
+        // so adding/removing items in the POS cart never causes stale or negative quantities.
 
         return response()->json([
             'success' => true, 

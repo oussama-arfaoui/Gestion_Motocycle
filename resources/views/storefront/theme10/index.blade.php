@@ -1,552 +1,694 @@
 @extends('storefront.layout.theme10')
 
+@section('page-title', $store->name)
+
 @php
-    $brand_logo_url = \App\Models\Utility::get_file('uploads/brand_image/');
-    $category_img_url = \App\Models\Utility::get_file('uploads/product_image/');
-    $variant_img_url = \App\Models\Utility::get_file('uploads/family_image/');
-    $product_img_url = \App\Models\Utility::get_file('uploads/product/');
+    $brand_logo_url  = rtrim(\App\Models\Utility::get_file('uploads/brand_image/'), '/') . '/';
+    $variant_img_url = rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/') . '/';
+    $moto_media_url  = rtrim(\App\Models\Utility::get_file('uploads/moto_details/'), '/') . '/';
+    $theme_img_base  = rtrim(\App\Models\Utility::get_file('uploads/'), '/') . '/';
 
-    // ── Website Builder settings (saved from /website-settings) ──
-    $ws        = $wsSettings ?? [];
-    $wsHero    = $ws['hero']     ?? [];
-    $wsBrands  = $ws['brands']   ?? [];
-    $wsVideo   = $ws['video']    ?? [];
-    $wsCta     = $ws['cta']      ?? [];
+    // Theme10 dashboard JSON (edited from /my-store/edit-products/theme10)
+    $rawTheme = Utility::getStoreThemeSetting($store->id, $store->theme_dir ?: 'theme10');
+    $t10 = !empty($rawTheme['dashboard']) ? json_decode($rawTheme['dashboard'], true) : [];
+    if (empty($t10)) {
+        $jp = storage_path('uploads/theme10/theme10.json');
+        $t10 = file_exists($jp) ? json_decode(file_get_contents($jp), true) : [];
+    }
+    $t10Flat = Utility::demoStoreThemeSetting($store->id, $store->theme_dir ?: 'theme10');
 
-    $heroEnabled   = !array_key_exists('hero', $ws) || !empty($wsHero['enabled']);
-    $brandsEnabled = !array_key_exists('brands', $ws) || !empty($wsBrands['enabled']);
-    $videoEnabled  = !empty($wsVideo['enabled']) && !empty($wsVideo['url']);
-    $ctaEnabled    = !empty($wsCta['enabled']);
+    $tf = function ($sIdx, $fIdx, $fallback = '') use ($t10) {
+        $v = $t10[$sIdx]['inner-list'][$fIdx]['field_default_text'] ?? '';
+        return trim((string)$v) !== '' ? $v : $fallback;
+    };
+    $tOn = function ($sIdx) use ($t10) {
+        return ($t10[$sIdx]['section_enable'] ?? 'on') === 'on';
+    };
 
-    $heroTitle    = !empty($wsHero['title'])    ? $wsHero['title']    : $store->name;
-    $heroSubtitle = !empty($wsHero['subtitle']) ? $wsHero['subtitle'] : ($store->tagline ?? 'Découvrez notre collection de motos premium');
-    $brandsTitle  = !empty($wsBrands['title'])  ? $wsBrands['title']  : 'Nos Marques';
+    $heroTitle = $tf(0, 0, $store->name);
+    $heroSub   = $tf(0, 1, $store->tagline ?? 'Découvrez nos marques, modèles et familles de motos avec photos, tarifs et fiches techniques détaillées.');
+    $heroBtn   = $tf(0, 2, 'Explorer le catalogue');
+    $heroBgRel = $tf(0, 3, '');
+    $heroBgUrl = ($heroBgRel && file_exists(public_path('storage/uploads/' . $heroBgRel))) ? ($theme_img_base . $heroBgRel) : '';
 
-    // Convert a YouTube/Vimeo URL into an embeddable URL
-    $videoEmbed = '';
-    if ($videoEnabled) {
-        $u = $wsVideo['url'];
-        if (preg_match('~(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/)([\w-]+)~', $u, $m)) {
-            $videoEmbed = 'https://www.youtube.com/embed/' . $m[1] . (!empty($wsVideo['autoplay']) ? '?autoplay=1&mute=1' : '');
-        } elseif (preg_match('~vimeo\.com/(\d+)~', $u, $m)) {
-            $videoEmbed = 'https://player.vimeo.com/video/' . $m[1] . (!empty($wsVideo['autoplay']) ? '?autoplay=1&muted=1' : '');
-        } else {
-            $videoEmbed = $u;
+    // Hero Video (MP4 upload or YouTube/Vimeo URL from theme10 admin)
+    $heroVideoEnabled = ($t10Flat['enable_hero_video'] ?? 'off') === 'on';
+    $heroVideoFile    = $t10Flat['hero_video_file'] ?? '';
+    $heroVideoUrl     = trim((string)($t10Flat['hero_video_url'] ?? ''));
+    $heroVideoMp4     = '';
+    $heroVideoEmbed   = '';
+    if ($heroVideoEnabled) {
+        if ($heroVideoFile && file_exists(public_path('storage/uploads/theme10/video/' . $heroVideoFile))) {
+            $heroVideoMp4 = rtrim(\App\Models\Utility::get_file('uploads/theme10/video/'), '/') . '/' . $heroVideoFile;
+        } elseif ($heroVideoUrl !== '') {
+            if (preg_match('/\.(mp4|webm|ogg)(\?|$)/i', $heroVideoUrl)) {
+                $heroVideoMp4 = $heroVideoUrl;
+            } elseif (preg_match('~(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/)([\w-]+)~', $heroVideoUrl, $ym)) {
+                $heroVideoEmbed = 'https://www.youtube.com/embed/' . $ym[1] . '?autoplay=1&mute=1&loop=1&playlist=' . $ym[1] . '&controls=0&showinfo=0&rel=0&playsinline=1';
+            } elseif (preg_match('~vimeo\.com/(\d+)~', $heroVideoUrl, $vm)) {
+                $heroVideoEmbed = 'https://player.vimeo.com/video/' . $vm[1] . '?background=1&autoplay=1&loop=1&muted=1';
+            }
         }
     }
+    $hasHeroVideo = !empty($heroVideoMp4) || !empty($heroVideoEmbed);
+
+    // Collect all Modèles (ProductCategorie) with a representative image from their families
+    $allModels = collect();
+    $totalVehiclesCount = 0;
+    foreach ($brands as $b) {
+        foreach ($b->categories as $cat) {
+            $cat->setRelation('brand', $b);
+            $totalVehiclesCount += $cat->variants->count();
+            $repImg = null;
+            foreach ($cat->variants as $v) {
+                $vd = $v->motoDetail ?? null;
+                if ($vd && !empty($vd->hero_image)) { $repImg = $moto_media_url . $vd->hero_image; break; }
+                if (!empty($v->image)) { $repImg = $variant_img_url . $v->image; break; }
+            }
+            $cat->rep_image = $repImg;
+            $allModels->push($cat);
+        }
+    }
+
+    // Hero featured studio moto (for editorial split when video is off)
+    $heroMoto = $featuredMotos->first();
+    $heroMotoImg = null;
+    if ($heroMoto) {
+        $hd = $heroMoto->motoDetail ?? null;
+        if ($hd && !empty($hd->hero_image)) $heroMotoImg = $moto_media_url . $hd->hero_image;
+        elseif (!empty($heroMoto->image)) $heroMotoImg = $variant_img_url . $heroMoto->image;
+    }
+
+    // Stats ("La Marque en Chiffres")
+    $statsEnabled = ($t10Flat['enable_brand_stats'] ?? 'on') === 'on';
+    $statsItems = [
+        ['val' => $t10Flat['stat_1_val'] ?? (string)max(1, $totalVehiclesCount), 'lbl' => $t10Flat['stat_1_lbl'] ?? 'Modèles & familles'],
+        ['val' => $t10Flat['stat_2_val'] ?? (string)$brands->count(),            'lbl' => $t10Flat['stat_2_lbl'] ?? 'Marques partenaires'],
+        ['val' => $t10Flat['stat_3_val'] ?? '150+',                              'lbl' => $t10Flat['stat_3_lbl'] ?? 'Motos livrées'],
+        ['val' => $t10Flat['stat_4_val'] ?? '100%',                              'lbl' => $t10Flat['stat_4_lbl'] ?? 'Garantie & SAV'],
+    ];
+
+    $newsTitle = $tf(7, 0, 'Restez informé de nos arrivages et offres exclusives');
+    $newsBtn   = $tf(7, 1, "S'inscrire");
+    $waDigits  = preg_replace('/[^0-9]/', '', $t10Flat['store_whatsapp'] ?? ($store->whatsapp_number ?? '+212664351312')) ?: '212664351312';
 @endphp
 
 @push('css-page')
 <style>
-    :root {
-        --primary-color: #FF7A00;
-        --primary-dark: #E86D00;
-        --secondary-color: #FF3A6E;
-        --dark-color: #2c3e50;
-        --light-bg: #fff8f3;
-    }
-    
-    .hero-section {
-        background: linear-gradient(135deg, #FF7A00 0%, #FF9A00 50%, #FFB300 100%);
-        padding: 80px 0;
-        color: white;
-        text-align: center;
-    }
-    
-    .hero-section h1 {
-        font-size: 3rem;
-        font-weight: 700;
-        margin-bottom: 1rem;
-    }
-    
-    .hero-section p {
-        font-size: 1.2rem;
-        opacity: 0.9;
-    }
-    
-    .section-title {
-        text-align: center;
-        margin-bottom: 3rem;
-    }
-    
-    .section-title h2 {
-        font-size: 2.5rem;
-        font-weight: 700;
-        color: var(--dark-color);
-        margin-bottom: 0.5rem;
-    }
-    
-    .section-title p {
-        color: #6c757d;
-        font-size: 1.1rem;
-    }
-    
-    .brand-card {
-        background: white;
-        border-radius: 15px;
-        padding: 2rem;
-        box-shadow: 0 5px 15px rgba(0,0,0,0.08);
-        transition: all 0.3s ease;
-        cursor: pointer;
-        text-align: center;
-        border: 2px solid transparent;
-    }
-    
-    .brand-card:hover {
-        transform: translateY(-10px);
-        box-shadow: 0 15px 30px rgba(255,122,0,0.25);
-        border-color: var(--primary-color);
-    }
-    
-    .brand-card img {
-        width: 120px;
-        height: 120px;
-        object-fit: contain;
-        margin-bottom: 1rem;
-    }
-    
-    .brand-card h3 {
-        font-size: 1.3rem;
-        font-weight: 600;
-        color: var(--dark-color);
-        margin: 0;
-    }
-    
-    .category-card {
-        background: white;
-        border-radius: 12px;
-        overflow: hidden;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-        transition: all 0.3s ease;
-        cursor: pointer;
-    }
-    
-    .category-card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 8px 20px rgba(0,0,0,0.15);
-    }
-    
-    .category-card img {
-        width: 100%;
-        height: 200px;
-        object-fit: cover;
-    }
-    
-    .category-card-body {
-        padding: 1.5rem;
-    }
-    
-    .category-card h4 {
-        font-size: 1.2rem;
-        font-weight: 600;
-        color: var(--dark-color);
-        margin-bottom: 0.5rem;
-    }
-    
-        
-    .product-card {
-        background: white;
-        border-radius: 12px;
-        overflow: hidden;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-        transition: all 0.3s ease;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-    }
-    
-    .product-card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 8px 20px rgba(0,0,0,0.15);
-    }
-    
-    .product-image {
+    /* ── HERO VIDEO MODE (QJMOTOR Style) ── */
+    .mn-hero-video {
         position: relative;
-        width: 100%;
-        height: 250px;
+        min-height: 78vh;
+        display: flex;
+        align-items: center;
+        background: var(--mn-black);
+        color: #fff;
         overflow: hidden;
-        background: #f8f9fa;
     }
-    
-    .product-image img {
+    .mn-hero-media { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+    .mn-hero-media video, .mn-hero-media img { width: 100%; height: 100%; object-fit: cover; opacity: 0.55; }
+    .mn-hero-media iframe {
+        position: absolute; top: 50%; left: 50%;
+        width: 120vw; height: 120vh; min-width: 177.77vh; min-height: 56.25vw;
+        transform: translate(-50%, -50%); border: 0; opacity: 0.55; pointer-events: none;
+    }
+    .mn-hero-overlay {
+        position: absolute; inset: 0; z-index: 1;
+        background: linear-gradient(95deg, rgba(10,11,13,0.92) 0%, rgba(10,11,13,0.58) 55%, rgba(255,90,0,0.18) 100%);
+    }
+
+    /* ── HERO EDITORIAL SPLIT MODE (Motorsports Maroc Image 1 Style) ── */
+    .mn-hero-editorial {
+        background: linear-gradient(135deg, #f3f6fb 0%, #ffffff 55%, #fff7f0 100%);
+        padding: 64px 0 72px;
+        border-bottom: 1px solid #e5e7eb;
+    }
+    .mn-hero-split {
+        display: grid;
+        grid-template-columns: 1.05fr 1fr;
+        gap: 48px;
+        align-items: center;
+    }
+    .mn-hero-kicker {
+        font-size: 11.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: #475569;
+        margin-bottom: 12px;
+    }
+    .mn-hero-editorial h1 {
+        font-size: clamp(2.4rem, 4.4vw, 3.6rem);
+        font-weight: 900;
+        color: #0f172a;
+        line-height: 1.08;
+        margin: 0 0 16px;
+    }
+    .mn-hero-editorial h1 span { color: var(--mn-accent); }
+    .mn-hero-lead {
+        font-size: 15.5px;
+        line-height: 1.7;
+        color: #475569;
+        margin: 0 0 24px;
+        max-width: 520px;
+    }
+    .mn-hero-brand-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 16px;
+    }
+    .mn-hero-pill-dark {
+        background: #0f172a;
+        color: #fff;
+        padding: 10px 18px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        transition: all .2s;
+    }
+    .mn-hero-pill-dark:hover { background: var(--mn-accent); color: #fff; transform: translateY(-1px); }
+    .mn-hero-pill-light {
+        background: #fff;
+        color: #0f172a;
+        border: 1px solid #cbd5e1;
+        padding: 10px 18px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        transition: all .2s;
+    }
+    .mn-hero-pill-light:hover { border-color: var(--mn-accent); color: var(--mn-accent); }
+    .mn-hero-mini-stats {
+        display: flex;
+        gap: 36px;
+        margin-top: 28px;
+        padding-top: 22px;
+        border-top: 1px solid #e2e8f0;
+    }
+    .mn-hero-mini-stats .val { font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1.1; }
+    .mn-hero-mini-stats .lbl { font-size: 12px; color: #64748b; margin-top: 3px; }
+    .mn-hero-showcase-card {
+        background: #fff;
+        border-radius: 22px;
+        border: 1px solid #e5e7eb;
+        padding: 28px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
+        text-decoration: none;
+        color: inherit;
+        display: block;
+        transition: transform .25s ease, box-shadow .25s ease;
+    }
+    .mn-hero-showcase-card:hover { transform: translateY(-4px); box-shadow: 0 28px 64px rgba(15, 23, 42, 0.12); }
+    .mn-hero-showcase-img {
+        height: 280px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 16px;
+    }
+    .mn-hero-showcase-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+    /* ── IMAGE 2: NOS MARQUES CARDS (Clean Motorsports Maroc Style) ── */
+    .mn-marques-sec { padding: 72px 0; background: #fff; }
+    .mn-section-kicker {
+        font-size: 11.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: #64748b;
+        margin-bottom: 6px;
+    }
+    .mn-section-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 32px;
+    }
+    .mn-section-head h2 {
+        font-size: clamp(1.75rem, 3vw, 2.35rem);
+        font-weight: 800;
+        color: #0f172a;
+        margin: 0;
+        letter-spacing: -0.02em;
+    }
+    .mn-marques-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
+    }
+    .mn-marque-card {
+        background: #fff;
+        border: 1.5px solid #e5e7eb;
+        border-radius: 16px;
+        padding: 34px 20px 22px;
+        text-align: center;
+        text-decoration: none;
+        color: #0f172a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 175px;
+        transition: all 0.22s ease;
+    }
+    .mn-marque-card:hover {
+        border-color: var(--mn-accent);
+        transform: translateY(-5px);
+        box-shadow: 0 18px 38px rgba(15, 23, 42, 0.08);
+    }
+    .mn-marque-card-logo {
+        height: 76px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 16px;
+    }
+    .mn-marque-card-logo img {
+        max-height: 72px;
+        max-width: 150px;
+        object-fit: contain;
+        transition: transform 0.22s;
+    }
+    .mn-marque-card:hover .mn-marque-card-logo img { transform: scale(1.06); }
+    .mn-marque-card-label {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #1e293b;
+    }
+    .mn-marque-card-meta {
+        font-size: 11.5px;
+        color: #94a3b8;
+        margin-top: 3px;
+    }
+
+    /* ── IMAGE 4: LA GAMME — MODÈLES VISUAL STRIP (QJMOTOR Style) ── */
+    .mn-gamme-sec { padding: 64px 0 76px; background: #f8fafc; border-top: 1px solid #eef0f4; }
+    .mn-eyebrow-red {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: var(--mn-accent);
+        margin-bottom: 8px;
+    }
+    .mn-eyebrow-red::before { content: ''; width: 20px; height: 2px; background: var(--mn-accent); }
+    .mn-gamme-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+        gap: 14px;
+        margin-top: 24px;
+    }
+    .mn-model-tile {
+        position: relative;
+        height: 225px;
+        border-radius: 6px;
+        overflow: hidden;
+        background: linear-gradient(155deg, #1f2937 0%, #0a0b0d 100%);
+        text-decoration: none;
+        display: flex;
+        align-items: flex-end;
+        padding: 16px;
+        transition: transform 0.24s ease, box-shadow 0.24s ease;
+    }
+    .mn-model-tile:hover {
+        transform: translateY(-6px);
+        box-shadow: 0 20px 36px rgba(10, 11, 13, 0.22);
+    }
+    .mn-model-tile img {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
         object-fit: cover;
-        transition: transform 0.3s ease;
+        transition: transform 0.35s ease;
     }
-    
-    .product-card:hover .product-image img {
-        transform: scale(1.1);
-    }
-    
-    .product-badge {
+    .mn-model-tile:hover img { transform: scale(1.08); }
+    .mn-model-tile::after {
+        content: '';
         position: absolute;
-        top: 15px;
-        right: 15px;
-        background: var(--secondary-color);
-        color: white;
-        padding: 0.4rem 0.8rem;
-        border-radius: 20px;
-        font-size: 0.85rem;
-        font-weight: 600;
+        inset: 0;
+        background: linear-gradient(180deg, rgba(10,11,13,0.08) 25%, rgba(10,11,13,0.88) 100%);
     }
-    
-    .product-body {
-        padding: 1.5rem;
-        flex-grow: 1;
+    .mn-model-tile-info {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+    }
+    .mn-model-tile-brand {
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--mn-accent);
+        margin-bottom: 2px;
+    }
+    .mn-model-tile-name {
+        font-family: 'Barlow Condensed', sans-serif;
+        font-size: 22px;
+        font-weight: 900;
+        text-transform: uppercase;
+        color: #fff;
+        line-height: 1.05;
+    }
+
+    /* ── STATS DARK BAR ── */
+    .mn-stats-sec { background: var(--mn-black); color: #fff; padding: 62px 0; border-top: 3px solid var(--mn-accent); }
+    .mn-stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; margin-top: 24px; }
+    .mn-stat-item { border-left: 2px solid rgba(255,90,0,0.55); padding-left: 18px; }
+    .mn-stat-val { font-family: 'Barlow Condensed', sans-serif; font-size: clamp(2.2rem, 3.8vw, 3.4rem); font-weight: 900; line-height: 1; margin-bottom: 6px; }
+    .mn-stat-lbl { font-size: 12.5px; color: rgba(255,255,255,0.62); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+
+    /* ── VÉHICULES À DÉCOUVRIR (Image 1 Bottom 3-Col Clean Cards) ── */
+    .mn-discover-sec { padding: 76px 0; background: #fff; }
+    .mn-discover-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+    .mn-veh-card {
+        background: #fff;
+        border: 1px solid #e5e7eb;
+        border-radius: 16px;
+        overflow: hidden;
+        text-decoration: none;
+        color: inherit;
         display: flex;
         flex-direction: column;
+        transition: all 0.22s ease;
     }
-    
-    .product-title {
-        font-size: 1.1rem;
-        font-weight: 600;
-        color: var(--dark-color);
-        margin-bottom: 0.5rem;
-    }
-    
-        
-    .product-price {
-        font-size: 1.5rem;
-        font-weight: 800;
-        color: var(--primary-color);
-        margin-bottom: 1rem;
-    }
-    
-    .btn-primary-custom {
-        background: linear-gradient(90deg, #FF7A00, #FF9A00);
-        color: white;
-        border: none;
-        padding: 0.8rem 2rem;
-        border-radius: 25px;
-        font-weight: 700;
-        transition: all 0.3s ease;
-        cursor: pointer;
-        text-decoration: none;
-        display: inline-block;
-        box-shadow: 0 4px 12px rgba(255,122,0,0.3);
-    }
-    
-    .btn-primary-custom:hover {
-        background: linear-gradient(90deg, #E86D00, #FF7A00);
-        transform: translateY(-2px);
-        box-shadow: 0 8px 20px rgba(255, 122, 0, 0.45);
-        color: white;
-    }
-    
-    .filter-tabs {
+    .mn-veh-card:hover { border-color: var(--mn-accent); transform: translateY(-5px); box-shadow: 0 20px 42px rgba(15, 23, 42, 0.08); }
+    .mn-veh-img {
+        position: relative;
+        height: 225px;
+        background: #f8fafc;
         display: flex;
+        align-items: center;
         justify-content: center;
-        gap: 1rem;
-        margin-bottom: 3rem;
-        flex-wrap: wrap;
+        padding: 18px;
     }
-    
-    .filter-tab {
-        background: white;
-        border: 2px solid #e9ecef;
-        padding: 0.8rem 2rem;
-        border-radius: 25px;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        font-weight: 600;
-        color: var(--dark-color);
+    .mn-veh-img img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform .28s ease; }
+    .mn-veh-card:hover .mn-veh-img img { transform: scale(1.06); }
+    .mn-veh-year {
+        position: absolute;
+        top: 12px; left: 12px;
+        background: #fff;
+        color: #0f172a;
+        font-size: 11px;
+        font-weight: 800;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid #e5e7eb;
     }
-    
-    .filter-tab:hover,
-    .filter-tab.active {
-        background: linear-gradient(90deg, #FF7A00, #FF9A00);
-        border-color: #FF7A00;
-        color: white;
-        box-shadow: 0 4px 12px rgba(255,122,0,0.3);
-    }
-    
-    .back-btn {
-        background: #6c757d;
-        color: white;
-        border: none;
-        padding: 0.6rem 1.5rem;
-        border-radius: 20px;
-        font-weight: 600;
-        cursor: pointer;
-        margin-bottom: 2rem;
-        transition: all 0.3s ease;
-    }
-    
-    .back-btn:hover {
-        background: #5a6268;
-        transform: translateY(-2px);
-    }
-    
-    .container {
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 0 15px;
-    }
-    
-    .row {
+    .mn-veh-body { padding: 20px; display: flex; flex-direction: column; flex: 1; }
+    .mn-veh-brand { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; color: #64748b; }
+    .mn-veh-name { font-size: 19px; font-weight: 800; color: #0f172a; margin: 4px 0 4px; }
+    .mn-veh-cat { font-size: 13px; color: #64748b; margin-bottom: 16px; }
+    .mn-veh-foot {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid #f1f5f9;
         display: flex;
-        flex-wrap: wrap;
-        margin: 0 -15px;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 13.5px;
     }
-    
-    .col-md-3 {
-        flex: 0 0 25%;
-        max-width: 25%;
-        padding: 0 15px;
-        margin-bottom: 30px;
+    .mn-veh-price { font-weight: 800; color: #0f172a; }
+    .mn-veh-cta { font-weight: 700; color: var(--mn-accent); }
+
+    /* ── NEWSLETTER ── */
+    .mn-newsletter { background: #f8fafc; padding: 60px 0; text-align: center; border-top: 1px solid #e5e7eb; }
+    .mn-newsletter-form { display: flex; max-width: 460px; margin: 20px auto 0; gap: 8px; }
+    .mn-newsletter-form input { flex: 1; padding: 12px 16px; border: 1.5px solid #d1d5db; border-radius: 6px; font-size: 14px; }
+
+    @media (max-width: 1024px) {
+        .mn-marques-grid { grid-template-columns: repeat(2, 1fr); }
+        .mn-discover-grid { grid-template-columns: repeat(2, 1fr); }
+        .mn-hero-split { grid-template-columns: 1fr; }
     }
-    
-    .col-md-4 {
-        flex: 0 0 33.333%;
-        max-width: 33.333%;
-        padding: 0 15px;
-        margin-bottom: 30px;
-    }
-    
-    @media (max-width: 992px) {
-        .col-md-3, .col-md-4 {
-            flex: 0 0 50%;
-            max-width: 50%;
-        }
-    }
-    
-    @media (max-width: 576px) {
-        .col-md-3, .col-md-4 {
-            flex: 0 0 100%;
-            max-width: 100%;
-        }
-        
-        .hero-section h1 {
-            font-size: 2rem;
-        }
+    @media (max-width: 640px) {
+        .mn-stats-grid, .mn-marques-grid, .mn-discover-grid { grid-template-columns: 1fr; }
+        .mn-newsletter-form { flex-direction: column; }
     }
 </style>
 @endpush
 
 @section('content')
 <main>
-    <!-- Hero Section -->
-    @if($heroEnabled)
-    <section class="hero-section" style="position: relative; overflow: hidden;">
-        <div style="position: absolute; inset: 0; background: url('data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 20%22><path d=%22M0 20 Q25 0 50 10 Q75 20 100 5 L100 20Z%22 fill=%22rgba(255,255,255,0.08)%22/></svg>') bottom/cover no-repeat;"></div>
-        <div class="container" style="position: relative; z-index: 1;">
-            <img src="{{ asset('images/mobinardo-logo.png') }}" alt="MOBINARDO" style="max-height: 100px; max-width: 320px; object-fit: contain; margin-bottom: 1.5rem; filter: drop-shadow(0 4px 16px rgba(0,0,0,0.25)) brightness(0) invert(1);">
-            <h1 style="text-shadow: 0 2px 8px rgba(0,0,0,0.2);">{{ $heroTitle }}</h1>
-            <p style="opacity: 0.95;">{{ $heroSubtitle }}</p>
-            @if(!empty($wsHero['cta_text']))
-                <a href="{{ $wsHero['cta_link'] ?: '#brands-section' }}" class="btn-primary-custom" style="margin-top: 1.5rem; background: #fff; color: #FF7A00;">{{ $wsHero['cta_text'] }}</a>
-            @endif
-        </div>
-    </section>
-    @endif
-
-    <!-- Brands Section -->
-    <section class="brands-section" id="brands-section" style="padding: 60px 0; background: var(--light-bg); border-top: 4px solid #FF7A00;{{ $brandsEnabled ? '' : 'display:none;' }}">
-        <div class="container">
-            <div class="section-title">
-                <h2 style="color: var(--dark-color);">{{ $brandsTitle }}</h2>
-                <p>Choisissez parmi nos marques de motos premium</p>
-                <div style="width: 60px; height: 4px; background: linear-gradient(90deg,#FF7A00,#FFB300); border-radius: 2px; margin: 1rem auto 0;"></div>
+    {{-- ══════════ 1. HERO (Video when enabled in theme10 admin, else Clean Editorial Split like Image 1) ══════════ --}}
+    @if ($tOn(0))
+        @if ($hasHeroVideo)
+        <section class="mn-hero-video">
+            <div class="mn-hero-media">
+                @if ($heroVideoMp4)
+                    <video autoplay muted loop playsinline poster="{{ $heroBgUrl }}">
+                        <source src="{{ $heroVideoMp4 }}" type="video/mp4">
+                    </video>
+                @elseif ($heroVideoEmbed)
+                    <iframe src="{{ $heroVideoEmbed }}" allow="autoplay; encrypted-media" allowfullscreen></iframe>
+                @endif
             </div>
-            <div class="row">
-                @forelse($brands as $brand)
-                    <div class="col-md-3">
-                        <div class="brand-card" onclick="showCategories({{ $brand->id }})">
-                            @if($brand->brand_img)
-                                <img src="{{ $brand_logo_url . $brand->brand_img }}" alt="{{ $brand->name }}">
-                            @else
-                                <img src="{{ asset('images/default-brand.png') }}" alt="{{ $brand->name }}">
-                            @endif
-                            <h3>{{ $brand->name }}</h3>
+            <div class="mn-hero-overlay"></div>
+            <div class="mn-container" style="position:relative;z-index:2;padding:96px 24px;">
+                <div style="max-width:680px;">
+                    <div class="mn-eyebrow-red">{{ strtoupper($store->name) }} • NOS MARQUES</div>
+                    <h1 class="mn-display" style="font-size:clamp(2.6rem,5.4vw,4.5rem);font-weight:900;margin:0 0 18px;color:#fff;">{{ $heroTitle }}</h1>
+                    <p style="font-size:16px;line-height:1.7;color:rgba(255,255,255,0.82);margin:0 0 28px;">{{ $heroSub }}</p>
+                    <div style="display:flex;flex-wrap:wrap;gap:12px;">
+                        <a href="{{ route('store.motos', $store->slug) }}" class="mn-btn mn-btn-accent" style="padding:14px 28px;">
+                            {{ $heroBtn }} <i class="fas fa-arrow-right"></i>
+                        </a>
+                        <button type="button" class="mn-btn mn-btn-outline-light" style="padding:14px 26px;" onclick="mnOpenTestRide('')">
+                            <i class="fas fa-motorcycle"></i> {{ __('Demander un essai') }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+        @else
+        <section class="mn-hero-editorial">
+            <div class="mn-container">
+                <div class="mn-hero-split">
+                    <div>
+                        <div class="mn-hero-kicker">{{ strtoupper($store->name) }} • {{ __('NOS MARQUES') }}</div>
+                        <h1>{{ $heroTitle }} <span>{{ __('au Maroc.') }}</span></h1>
+                        <p class="mn-hero-lead">{{ $heroSub }}</p>
+
+                        <div class="mn-hero-brand-pills">
+                            @foreach ($brands->take(3) as $bi => $hb)
+                                <a href="{{ route('store.brand.view', [$store->slug, $hb->id]) }}"
+                                   class="{{ $bi === 0 ? 'mn-hero-pill-dark' : 'mn-hero-pill-light' }}">
+                                    {{ $hb->name }} <i class="fas fa-arrow-right" style="font-size:11px;"></i>
+                                </a>
+                            @endforeach
+                        </div>
+                        <a href="{{ route('store.motos', $store->slug) }}" style="color:var(--mn-accent);font-weight:700;font-size:13.5px;text-decoration:none;">
+                            {{ __('Explorer tout le catalogue') }} →
+                        </a>
+
+                        <div class="mn-hero-mini-stats">
+                            <div>
+                                <div class="val">{{ $totalVehiclesCount }}</div>
+                                <div class="lbl">{{ __('véhicules au catalogue') }}</div>
+                            </div>
+                            <div>
+                                <div class="val">{{ $brands->count() }}</div>
+                                <div class="lbl">{{ __('marques à découvrir') }}</div>
+                            </div>
+                            <div>
+                                <div class="val">100%</div>
+                                <div class="lbl">{{ __('garantie & showroom') }}</div>
+                            </div>
                         </div>
                     </div>
-                @empty
-                    <div class="col-md-12">
-                        <p style="text-align: center; color: #6c757d;">No brands available at the moment.</p>
+
+                    <div>
+                        @if ($heroMoto)
+                            <a href="{{ route('store.moto.detail', [$store->slug, $heroMoto->id]) }}" class="mn-hero-showcase-card">
+                                <div class="mn-hero-showcase-img">
+                                    @if ($heroMotoImg)
+                                        <img src="{{ $heroMotoImg }}" alt="{{ $heroMoto->name }}">
+                                    @elseif ($heroBgUrl)
+                                        <img src="{{ $heroBgUrl }}" alt="{{ $store->name }}">
+                                    @else
+                                        <i class="fas fa-motorcycle" style="font-size: 96px; color: #cbd5e1;"></i>
+                                    @endif
+                                </div>
+                                <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid #f1f5f9;padding-top:14px;">
+                                    <div>
+                                        <strong style="color:#0f172a;font-size:15px;">{{ optional(optional($heroMoto->category)->brand)->name }} — {{ $heroMoto->name }}</strong>
+                                    </div>
+                                    <span style="color:var(--mn-accent);font-weight:700;font-size:13px;">{{ __('Découvrir') }} →</span>
+                                </div>
+                            </a>
+                        @endif
                     </div>
+                </div>
+            </div>
+        </section>
+        @endif
+    @endif
+
+    {{-- ══════════ 2. MARQUES (Image 1 & Image 2 — Clean Brand Cards) ══════════ --}}
+    <section class="mn-marques-sec" id="marques">
+        <div class="mn-container">
+            <div class="mn-section-head">
+                <div>
+                    <div class="mn-section-kicker">{{ __('Des marques de référence') }}</div>
+                    <h2>{{ __('Nos marques') }}</h2>
+                </div>
+                <a href="{{ route('store.motos', $store->slug) }}" style="color:var(--mn-accent);font-weight:700;font-size:14px;text-decoration:none;">
+                    {{ __('Découvrir les gammes') }} →
+                </a>
+            </div>
+
+            <div class="mn-marques-grid">
+                @forelse ($brands as $brand)
+                    @php
+                        $bVariantsCount = $brand->categories->sum(fn($c) => $c->variants->count());
+                    @endphp
+                    <a href="{{ route('store.brand.view', [$store->slug, $brand->id]) }}" class="mn-marque-card">
+                        <div class="mn-marque-card-logo">
+                            @if ($brand->brand_img)
+                                <img src="{{ $brand_logo_url . $brand->brand_img }}" alt="{{ $brand->name }}"
+                                     onerror="this.style.display='none';">
+                            @else
+                                <i class="fas fa-motorcycle" style="font-size: 42px; color: var(--mn-accent);"></i>
+                            @endif
+                        </div>
+                        <div>
+                            <div class="mn-marque-card-label">{{ $brand->name }}</div>
+                            <div class="mn-marque-card-meta">{{ $brand->categories->count() }} {{ __('modèle(s)') }} • {{ $bVariantsCount }} {{ __('famille(s)') }}</div>
+                        </div>
+                    </a>
+                @empty
+                    <p style="color:var(--mn-muted);">{{ __('Aucune marque disponible.') }}</p>
                 @endforelse
             </div>
         </div>
     </section>
 
-    <!-- Categories Section -->
-    <section class="categories-section" id="categories-section" style="padding: 60px 0; display: none;">
-        <div class="container">
-            <button class="back-btn" onclick="showBrands()" style="background: #FF7A00;">← Retour aux Marques</button>
-            <div class="section-title">
-                <h2 id="brand-name" style="color: var(--dark-color);">Catégories</h2>
-                <p>Sélectionnez un modèle</p>
-                <div style="width: 60px; height: 4px; background: linear-gradient(90deg,#FF7A00,#FFB300); border-radius: 2px; margin: 1rem auto 0;"></div>
-            </div>
-            <div class="row" id="categories-container">
-                <!-- Categories will be loaded here -->
-            </div>
-        </div>
-    </section>
-
-    <!-- Products Section -->
-    <section class="products-section" id="products-section" style="padding: 60px 0; background: var(--light-bg); display: none;">
-        <div class="container">
-            <button class="back-btn" onclick="showCategories(currentBrandId)" style="background: #FF7A00;">← Retour aux Catégories</button>
-            <div class="section-title">
-                <h2 id="category-name" style="color: var(--dark-color);">Motos disponibles</h2>
-                <p id="category-description">Motos disponibles en stock</p>
-                <div style="width: 60px; height: 4px; background: linear-gradient(90deg,#FF7A00,#FFB300); border-radius: 2px; margin: 1rem auto 0;"></div>
-            </div>
-            <div class="row" id="products-container">
-                <!-- Products will be loaded here -->
-            </div>
-        </div>
-    </section>
-
-    <!-- Video Section -->
-    @if($videoEnabled)
-    <section class="video-section" style="padding: 60px 0;">
-        <div class="container">
-            <div style="position: relative; width: 100%; max-width: 900px; margin: 0 auto; padding-top: 0; border-radius: 16px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,0.15);">
-                <div style="position: relative; padding-top: 56.25%;">
-                    <iframe src="{{ $videoEmbed }}" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0;" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+    {{-- ══════════ 3. LA GAMME — MODÈLES STRIP (Image 4 — QJMOTOR Visual Model Cards) ══════════ --}}
+    @if ($allModels->count() > 0)
+    <section class="mn-gamme-sec" id="modeles">
+        <div class="mn-container">
+            <div class="mn-section-head" style="margin-bottom: 12px;">
+                <div>
+                    <div class="mn-eyebrow-red">{{ __('La Gamme') }}</div>
+                    <h2 class="mn-display" style="font-size:clamp(2rem,3.4vw,2.9rem);font-weight:900;">
+                        {{ __('Motos, Scooters') }} <span style="color:var(--mn-accent);">{{ __('& Modèles') }}</span>
+                    </h2>
                 </div>
+                <a href="{{ route('store.motos', $store->slug) }}" class="mn-btn mn-btn-outline-dark">
+                    {{ __('Tout le catalogue') }} →
+                </a>
+            </div>
+
+            <div class="mn-gamme-strip">
+                @foreach ($allModels->take(14) as $mod)
+                    <a href="{{ route('store.model.view', [$store->slug, $mod->id]) }}" class="mn-model-tile">
+                        @if ($mod->rep_image)
+                            <img src="{{ $mod->rep_image }}" alt="{{ $mod->name }}">
+                        @endif
+                        <div class="mn-model-tile-info">
+                            <div class="mn-model-tile-brand">{{ optional($mod->brand)->name }}</div>
+                            <div class="mn-model-tile-name">{{ $mod->name }}</div>
+                        </div>
+                    </a>
+                @endforeach
             </div>
         </div>
     </section>
     @endif
 
-    <!-- Call To Action Section -->
-    @if($ctaEnabled)
-    <section class="cta-section" style="padding: 70px 0; background: {{ $wsCta['bg_color'] ?? '#f8f9fa' }};">
-        <div class="container" style="text-align: center;">
-            <h2 style="font-size: 2.2rem; font-weight: 800; color: var(--dark-color); margin-bottom: 0.75rem;">{{ $wsCta['title'] ?? 'Ready to get started?' }}</h2>
-            @if(!empty($wsCta['description']))
-                <p style="color: #6c757d; font-size: 1.1rem; max-width: 640px; margin: 0 auto 1.75rem;">{{ $wsCta['description'] }}</p>
-            @endif
-            @if(!empty($wsCta['btn_text']))
-                <a href="{{ $wsCta['btn_link'] ?: '#' }}" class="btn-primary-custom">{{ $wsCta['btn_text'] }}</a>
-            @endif
+    {{-- ══════════ 4. LA MARQUE EN CHIFFRES ══════════ --}}
+    @if ($statsEnabled)
+    <section class="mn-stats-sec" id="chiffres">
+        <div class="mn-container">
+            <div class="mn-eyebrow-red">{{ __('Performance & Confiance') }}</div>
+            <h2 class="mn-display" style="font-size:clamp(1.85rem,3vw,2.6rem);font-weight:900;margin:0;color:#fff;">
+                {{ strtoupper($store->name) }} <span style="color:var(--mn-accent);">{{ __('en chiffres') }}</span>
+            </h2>
+            <div class="mn-stats-grid">
+                @foreach ($statsItems as $st)
+                    <div class="mn-stat-item">
+                        <div class="mn-stat-val">{{ $st['val'] }}</div>
+                        <div class="mn-stat-lbl">{{ $st['lbl'] }}</div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    </section>
+    @endif
+
+    {{-- ══════════ 5. VÉHICULES À DÉCOUVRIR (Image 1 Bottom Clean 3-Column Showcase) ══════════ --}}
+    <section class="mn-discover-sec" id="a-la-une">
+        <div class="mn-container">
+            <div class="mn-section-head">
+                <div>
+                    <div class="mn-section-kicker">{{ __('Sélection') }}</div>
+                    <h2>{{ __('Véhicules à découvrir') }}</h2>
+                    <p style="color:#64748b;margin:6px 0 0;font-size:14.5px;">{{ __('Photos, caractéristiques et tarifs pour préparer votre essai.') }}</p>
+                </div>
+                <a href="{{ route('store.motos', $store->slug) }}" class="mn-btn mn-btn-outline-dark" style="border-radius:999px;">
+                    {{ __('Tout le catalogue') }} →
+                </a>
+            </div>
+
+            <div class="mn-discover-grid">
+                @foreach ($featuredMotos->take(6) as $moto)
+                    @php
+                        $d = $moto->motoDetail ?? null;
+                        $thumb = ($d && !empty($d->hero_image)) ? ($moto_media_url . $d->hero_image) : (!empty($moto->image) ? $variant_img_url . $moto->image : null);
+                        $priceTxt = ($d && !empty($d->display_price))
+                            ? $d->display_price
+                            : ($moto->price > 0 ? 'À partir de ' . number_format($moto->price, 0, ',', '.') . ' DH' : __('Prix sur demande'));
+                    @endphp
+                    <a href="{{ route('store.moto.detail', [$store->slug, $moto->id]) }}" class="mn-veh-card">
+                        <div class="mn-veh-img">
+                            <span class="mn-veh-year">{{ ($d && !empty($d->badge_label)) ? $d->badge_label : date('Y') }}</span>
+                            @if ($thumb)
+                                <img src="{{ $thumb }}" alt="{{ $moto->name }}">
+                            @else
+                                <i class="fas fa-motorcycle" style="font-size:58px;color:#cbd5e1;"></i>
+                            @endif
+                        </div>
+                        <div class="mn-veh-body">
+                            <div class="mn-veh-brand">{{ optional(optional($moto->category)->brand)->name }}</div>
+                            <div class="mn-veh-name">{{ $moto->name }}</div>
+                            <div class="mn-veh-cat">{{ optional($moto->category)->name }}</div>
+                            <div class="mn-veh-foot">
+                                <span class="mn-veh-price">{{ $priceTxt }}</span>
+                                <span class="mn-veh-cta">{{ __('Découvrir') }} →</span>
+                            </div>
+                        </div>
+                    </a>
+                @endforeach
+            </div>
+        </div>
+    </section>
+
+    {{-- ══════════ 6. NEWSLETTER ══════════ --}}
+    @if ($tOn(7))
+    <section class="mn-newsletter">
+        <div class="mn-container">
+            <div class="mn-section-kicker">{{ __('Newsletter') }}</div>
+            <h3 style="font-size:1.75rem;font-weight:800;color:#0f172a;margin:0 0 6px;">{{ $newsTitle }}</h3>
+            <form class="mn-newsletter-form" onsubmit="event.preventDefault(); alert('Merci pour votre inscription !'); this.reset();">
+                <input type="email" placeholder="{{ __('Votre adresse email...') }}" required>
+                <button type="submit" class="mn-btn mn-btn-dark">{{ $newsBtn }}</button>
+            </form>
         </div>
     </section>
     @endif
 </main>
-
-<script>
-    const brands = @json($brands);
-    let currentBrandId = null;
-    let currentCategoryId = null;
-
-    function showBrands() {
-        document.getElementById('brands-section').style.display = 'block';
-        document.getElementById('categories-section').style.display = 'none';
-        document.getElementById('products-section').style.display = 'none';
-        currentBrandId = null;
-        currentCategoryId = null;
-    }
-
-    function showCategories(brandId) {
-        currentBrandId = brandId;
-        const brand = brands.find(b => b.id === brandId);
-        
-        if (!brand) return;
-        
-        document.getElementById('brand-name').textContent = brand.name + ' - Categories';
-        
-        const categoriesContainer = document.getElementById('categories-container');
-        categoriesContainer.innerHTML = '';
-        
-        if (brand.categories && brand.categories.length > 0) {
-            brand.categories.forEach(cat => {
-                const colDiv = document.createElement('div');
-                colDiv.className = 'col-md-4';
-                
-                const categoryCard = `
-                    <div class="category-card" onclick="showProducts(${brandId}, ${cat.id})">
-                        ${cat.categorie_img ? 
-                            `<img src="{{ $category_img_url }}${cat.categorie_img}" alt="${cat.name}">` : 
-                            `<img src="{{ asset('images/default-category.png') }}" alt="${cat.name}">`
-                        }
-                        <div class="category-card-body">
-                            <h4>${cat.name}</h4>
-                            <button class="btn-primary-custom" onclick="showProducts(${brandId}, ${cat.id})" style="margin-top: 1rem; font-size: 0.9rem; padding: 0.6rem 1.5rem;">Voir plus</button>
-                        </div>
-                    </div>
-                `;
-                
-                colDiv.innerHTML = categoryCard;
-                categoriesContainer.appendChild(colDiv);
-            });
-        } else {
-            categoriesContainer.innerHTML = '<div class="col-md-12"><p style="text-align: center; color: #6c757d;">No categories available for this brand.</p></div>';
-        }
-        
-        document.getElementById('brands-section').style.display = 'none';
-        document.getElementById('categories-section').style.display = 'block';
-        document.getElementById('products-section').style.display = 'none';
-    }
-
-    function showProducts(brandId, categoryId) {
-        currentBrandId = brandId;
-        currentCategoryId = categoryId;
-        
-        const brand = brands.find(b => b.id === brandId);
-        if (!brand) return;
-        
-        const category = brand.categories.find(c => c.id === categoryId);
-        if (!category) return;
-        
-        document.getElementById('category-name').textContent = category.name;
-        document.getElementById('category-description').textContent = `Available ${category.name} motorcycles`;
-        
-        const productsContainer = document.getElementById('products-container');
-        productsContainer.innerHTML = '';
-        
-        if (category.variants && category.variants.length > 0) {
-            category.variants.forEach(variant => {
-                if (variant.products && variant.products.length > 0) {
-                    variant.products.forEach(product => {
-                        const colDiv = document.createElement('div');
-                        colDiv.className = 'col-md-4';
-                        
-                        const productCard = `
-                            <div class="product-card" style="border-top: 3px solid #FF7A00;">
-                                <div class="product-image">
-                                    ${product.image ? 
-                                        `<img src="{{ $product_img_url }}${product.image}" alt="${product.name}">` : 
-                                        (variant.image ? 
-                                            `<img src="{{ $variant_img_url }}${variant.image}" alt="${variant.name}">` :
-                                            `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#fff3e0;"><svg width='80' height='80' viewBox='0 0 24 24' fill='#FF7A00'><path d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z'/></svg></div>`
-                                        )
-                                    }
-                                    <span class="product-badge" style="background: linear-gradient(90deg,#FF7A00,#FF9A00);">Disponible</span>
-                                </div>
-                                <div class="product-body">
-                                    <h3 class="product-title">${variant.name}</h3>
-                                    <div class="product-price">${variant.price} ${product.currency || 'DH'}</div>
-                                    <div style="display: flex; gap: 0.5rem; margin-top: 1rem;">
-                                        <a href="#" class="btn-primary-custom" onclick="contactUs('${product.SKU}', '${variant.name}'); return false;" style="flex: 1; text-align: center; font-size: 0.85rem; padding: 0.6rem 1rem;">Contact Us</a>
-                                        <a href="https://wa.me/212666666666?text=I'm%20interested%20in%20${encodeURIComponent(variant.name)}%20-%20SKU:%20${encodeURIComponent(product.SKU)}" target="_blank" class="btn-primary-custom" style="flex: 1; text-align: center; font-size: 0.85rem; padding: 0.6rem 1rem; background: linear-gradient(90deg, #25D366, #128C7E);">Contact Us on WhatsApp</a>
-                                    </div>
-                                </div>
-                            </div>
-                        `;
-                        
-                        colDiv.innerHTML = productCard;
-                        productsContainer.appendChild(colDiv);
-                    });
-                }
-            });
-        }
-        
-        if (productsContainer.innerHTML === '') {
-            productsContainer.innerHTML = '<div class="col-md-12"><p style="text-align: center; color: #6c757d;">No products available in this category.</p></div>';
-        }
-        
-        document.getElementById('brands-section').style.display = 'none';
-        document.getElementById('categories-section').style.display = 'none';
-        document.getElementById('products-section').style.display = 'block';
-    }
-
-    function contactUs(sku, productName) {
-        alert(`Merci pour votre intérêt pour ${productName}\nN° Châssis: ${sku}\n\nVeuillez nous contacter pour plus d'informations.`);
-    }
-</script>
 @endsection

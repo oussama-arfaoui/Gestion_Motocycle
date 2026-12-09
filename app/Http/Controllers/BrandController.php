@@ -453,6 +453,8 @@ public function update(Request $request, $id)
                         $chassis->save();
                     }
 
+                    $variant->syncQuantityWithChassis();
+
                     $label = $isUnique ? __('Numéros de châssis ajoutés avec succès.') : __('Références ajoutées avec succès.');
                     return response()->json(['success' => true, 'message' => $label]);
 
@@ -474,17 +476,28 @@ public function update(Request $request, $id)
     // Get families for a model
     public function getFamilies($modelId)
     {
-        $families = \App\Models\ProductVariant::where('category_id', $modelId)->with('chassisNumbers')->get();
-        
-        // Add SHOW-ROOM and DEPOT counts
-        $families->each(function ($family) {
-            $total = $family->quantity ?? 0;
-            $showroom = $family->chassisNumbers->where('location', 'SHOW-ROOM')->count();
-            $depot = $family->chassisNumbers->where('location', 'DEPOT')->count();
-            
-            $family->qty_showroom = $showroom;
-            // Dépôt = total - showroom (pour garantir total = showroom + depot)
-            $family->qty_depot = $total - $showroom;
+        $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+        $query = \App\Models\ProductVariant::where('category_id', $modelId)->with('chassisNumbers');
+        if ($hasMotoTable) {
+            $query->with('motoDetail');
+        }
+        $families = $query->get();
+
+        // Add SHOW-ROOM and DEPOT counts (synced with real chassis count when present)
+        $families->each(function ($family) use ($hasMotoTable) {
+            $chassisCount = $family->chassisNumbers->count();
+            $total = $family->available_quantity;
+            $family->quantity = $total;
+            $family->has_moto_details = $hasMotoTable && $family->motoDetail !== null;
+
+            if ($chassisCount > 0) {
+                $showroom = $family->chassisNumbers->where('location', 'SHOW-ROOM')->count();
+                $family->qty_showroom = $showroom;
+                $family->qty_depot = max(0, $chassisCount - $showroom);
+            } else {
+                $family->qty_showroom = 0;
+                $family->qty_depot = $total;
+            }
         });
         
         return response()->json(['families' => $families]);
@@ -508,18 +521,14 @@ public function update(Request $request, $id)
             ];
         });
 
-        // Utiliser quantity comme total et répartir selon les châssis réels
-        $total = $variant->quantity ?? 0;
-        $realShowroom = $variant->chassisNumbers->where('location', 'SHOW-ROOM')->count();
-        $realDepot = $variant->chassisNumbers->where('location', 'DEPOT')->count();
-        
-        // Garantir la cohérence : total = showroom + depot
-        if ($realShowroom + $realDepot > 0) {
-            $showroom = $realShowroom;
-            $depot = $realDepot;
-            $total = $showroom + $depot;
+        // Utiliser le compte réel des châssis lorsqu'ils existent, sinon quantity (>= 0)
+        $chassisCount = $variant->chassisNumbers->count();
+        if ($chassisCount > 0) {
+            $showroom = $variant->chassisNumbers->where('location', 'SHOW-ROOM')->count();
+            $depot = max(0, $chassisCount - $showroom);
+            $total = $chassisCount;
         } else {
-            // Pas de châssis réels, tout en dépôt
+            $total = $variant->available_quantity;
             $showroom = 0;
             $depot = $total;
         }
@@ -754,7 +763,11 @@ public function update(Request $request, $id)
     {
         try {
             $chassis = \App\Models\ChassisNumber::findOrFail($id);
+            $variant = $chassis->variant;
             $chassis->delete();
+            if ($variant) {
+                $variant->syncQuantityWithChassis();
+            }
             return response()->json(['success' => true, 'message' => __('Chassis deleted successfully.')]);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => __('Error deleting chassis: ') . $e->getMessage()], 500);
@@ -1005,5 +1018,166 @@ public function update(Request $request, $id)
         }
 
         return $modelClass::create($create);
+    }
+
+    // ==================== Moto Details (Vitrine 5-Step Wizard) ====================
+
+    public function getMotoDetails($id)
+    {
+        try {
+            $variant = \App\Models\ProductVariant::with(['category.brand', 'chassisNumbers'])->findOrFail($id);
+            $detail = \Illuminate\Support\Facades\Schema::hasTable('moto_details')
+                ? \App\Models\MotoDetail::where('variant_id', $variant->id)->first()
+                : null;
+
+            $mediaBase = rtrim(\App\Models\Utility::get_file('uploads/moto_details/'), '/') . '/';
+            $familyImgBase = rtrim(\App\Models\Utility::get_file('uploads/family_image/'), '/') . '/';
+
+            return response()->json([
+                'success' => true,
+                'variant' => [
+                    'id'          => $variant->id,
+                    'name'        => $variant->name,
+                    'price'       => $variant->price,
+                    'quantity'    => $variant->available_quantity,
+                    'image'       => $variant->image ? $familyImgBase . $variant->image : null,
+                    'model_name'  => optional($variant->category)->name,
+                    'brand_name'  => optional(optional($variant->category)->brand)->name,
+                ],
+                'detail' => $detail,
+                'defaults' => [
+                    'detail_sections' => \App\Models\MotoDetail::defaultDetailSections(),
+                    'specs'           => \App\Models\MotoDetail::defaultSpecs(),
+                ],
+                'media_base' => $mediaBase,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function saveMotoDetails(Request $request, $id)
+    {
+        try {
+            $variant = \App\Models\ProductVariant::findOrFail($id);
+
+            $validator = \Validator::make($request->all(), [
+                'hero_image_file'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:6144',
+                'gallery_files.*'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:6144',
+                'video_file_upload' => 'nullable|mimes:mp4,webm,ogg,mov|max:51200',
+                'manual_pdf_file'   => 'nullable|mimes:pdf|max:20480',
+                'detail_images.*'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:6144',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json(['success' => false, 'message' => $validator->errors()->first()], 422);
+            }
+
+            $detail = \App\Models\MotoDetail::firstOrNew(['variant_id' => $variant->id]);
+            $uploadDir = public_path('storage/uploads/moto_details');
+            if (!is_dir($uploadDir)) {
+                @mkdir($uploadDir, 0775, true);
+            }
+
+            $saveUpload = function ($file, $prefix) use ($uploadDir, $variant) {
+                $ext = strtolower($file->getClientOriginalExtension());
+                $name = $prefix . '_v' . $variant->id . '_' . time() . '_' . rand(100, 999) . '.' . $ext;
+                $file->move($uploadDir, $name);
+                return $name;
+            };
+
+            // Step 1/5: Présentation & Points clés
+            $detail->tagline           = $request->input('tagline');
+            $detail->presentation_text = $request->input('presentation_text');
+            $detail->display_price     = $request->input('display_price');
+            $detail->badge_label       = $request->input('badge_label');
+            $detail->permit_label      = $request->input('permit_label');
+            $detail->cylindree         = $request->input('cylindree');
+            $detail->puissance         = $request->input('puissance');
+            $detail->couple            = $request->input('couple');
+            $detail->poids             = $request->input('poids');
+
+            $colors = json_decode($request->input('colors_json', '[]'), true);
+            $detail->colors = is_array($colors) ? array_values(array_filter($colors, fn($c) => !empty($c['name']) || !empty($c['hex']))) : [];
+
+            $highlights = json_decode($request->input('highlights_json', '[]'), true);
+            $detail->highlights = is_array($highlights) ? array_values(array_filter(array_map('trim', $highlights))) : [];
+
+            // Step 2/5: Financement / LOA
+            $detail->enable_financing        = filter_var($request->input('enable_financing', false), FILTER_VALIDATE_BOOLEAN);
+            $detail->financing_title         = $request->input('financing_title');
+            $detail->financing_subtitle      = $request->input('financing_subtitle');
+            $detail->financing_monthly_price = $request->input('financing_monthly_price');
+            $detail->financing_duration      = $request->input('financing_duration');
+            $detail->financing_note          = $request->input('financing_note');
+
+            // Step 3/5: Médias (Hero image, Gallery, Video URL/File, Manual PDF)
+            if ($request->boolean('remove_hero_image')) {
+                $detail->hero_image = null;
+            }
+            if ($request->hasFile('hero_image_file')) {
+                $detail->hero_image = $saveUpload($request->file('hero_image_file'), 'hero');
+            }
+
+            $existingGallery = json_decode($request->input('existing_gallery_json', '[]'), true);
+            if (!is_array($existingGallery)) {
+                $existingGallery = [];
+            }
+            if ($request->hasFile('gallery_files')) {
+                foreach ($request->file('gallery_files') as $gFile) {
+                    if ($gFile && $gFile->isValid()) {
+                        $existingGallery[] = $saveUpload($gFile, 'gallery');
+                    }
+                }
+            }
+            $detail->gallery_images = array_values($existingGallery);
+
+            $detail->video_url = trim((string) $request->input('video_url', '')) ?: null;
+            if ($request->boolean('remove_video_file')) {
+                $detail->video_file = null;
+            }
+            if ($request->hasFile('video_file_upload')) {
+                $detail->video_file = $saveUpload($request->file('video_file_upload'), 'video');
+            }
+
+            if ($request->boolean('remove_manual_pdf')) {
+                $detail->manual_pdf = null;
+            }
+            if ($request->hasFile('manual_pdf_file')) {
+                $detail->manual_pdf = $saveUpload($request->file('manual_pdf_file'), 'manual');
+            }
+
+            // Step 4/5: Dans le détail (sections + per-section image uploads)
+            $sections = json_decode($request->input('detail_sections_json', '[]'), true);
+            if (!is_array($sections)) {
+                $sections = [];
+            }
+            $detailFiles = $request->file('detail_images', []);
+            foreach ($sections as $idx => &$sec) {
+                $sec['title']       = trim((string) ($sec['title'] ?? ''));
+                $sec['description'] = trim((string) ($sec['description'] ?? ''));
+                $sec['image']       = !empty($sec['remove_image']) ? null : ($sec['image'] ?? null);
+                unset($sec['remove_image']);
+                if (isset($detailFiles[$idx]) && $detailFiles[$idx]->isValid()) {
+                    $sec['image'] = $saveUpload($detailFiles[$idx], 'detail_' . $idx);
+                }
+            }
+            unset($sec);
+            $detail->detail_sections = array_values($sections);
+
+            // Step 5/5: Fiche technique (categorized specs)
+            $specs = json_decode($request->input('specs_json', '{}'), true);
+            $detail->specs = is_array($specs) ? $specs : [];
+
+            $detail->save();
+
+            return response()->json([
+                'success' => true,
+                'message' => __('Détails de la moto enregistrés avec succès !'),
+                'detail'  => $detail,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => __('Erreur : ') . $e->getMessage()], 500);
+        }
     }
 }

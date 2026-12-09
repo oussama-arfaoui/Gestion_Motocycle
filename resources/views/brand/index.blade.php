@@ -712,6 +712,7 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
             </div>
         </div>
     </div>
+@include('brand.partials.moto_details_modal')
 </div>
 @endsection
 
@@ -1480,6 +1481,13 @@ function loadFamilies(modelId) {
                                             data-bs-placement="top" 
                                             title="{{ __('Delete') }}">
                                         <i class="ti ti-trash f-16"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-icon ${family.has_moto_details ? 'bg-success' : 'bg-primary'} text-white"
+                                            onclick="openMotoDetailsModal(${family.id}, '${(family.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="{{ __('Détails Moto (Vitrine)') }}">
+                                        <i class="ti ti-motorbike f-16"></i>
                                     </button>
                                 </div>
                             </div>

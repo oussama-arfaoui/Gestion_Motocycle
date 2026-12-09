@@ -128,15 +128,40 @@ public function storeSlug($slug)
 
     $userstore = UserStore::where('store_id', $store->id)->first();
 
-    // Eager-load brands → categories → variants → products
-    $brands = Brand::with(['categories.variants.products'])
+    $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+    $variantRelations = $hasMotoTable
+        ? ['categories.variants.products', 'categories.variants.chassisNumbers', 'categories.variants.motoDetail']
+        : ['categories.variants.products', 'categories.variants.chassisNumbers'];
+
+    // Eager-load brands → categories → variants → chassis / moto details
+    $brands = Brand::with($variantRelations)
         ->where('store_id', $store->id)
         ->get();
+
+    // Featured families/motos for homepage showcase (prioritize those with moto details or images)
+    $allMotos = collect();
+    foreach ($brands as $b) {
+        foreach ($b->categories as $cat) {
+            foreach ($cat->variants as $v) {
+                $v->setRelation('category', $cat);
+                $cat->setRelation('brand', $b);
+                $allMotos->push($v);
+            }
+        }
+    }
+    $featuredMotos = $allMotos->sortByDesc(function ($v) use ($hasMotoTable) {
+        $score = 0;
+        if ($hasMotoTable && $v->motoDetail) $score += 100;
+        if (!empty($v->image)) $score += 20;
+        if ($v->available_quantity > 0) $score += 10;
+        return $score;
+    })->take(8)->values();
 
     // Image base URLs
     $brand_logo_url      = Utility::get_file('uploads/brand_image/');
     $category_img_url    = Utility::get_file('uploads/product_image/');
     $variant_img_url     = Utility::get_file('uploads/family_image/');
+    $moto_media_url      = Utility::get_file('uploads/moto_details/');
 
     // Website Builder settings (saved from /website-settings)
     $wsRow = StoreThemeSettings::where('store_id', $store->id)
@@ -162,14 +187,215 @@ public function storeSlug($slug)
     return view('storefront.' . $store->theme_dir . '.index', compact(
         'store',
         'brands',
+        'featuredMotos',
         'brand_logo_url',
         'category_img_url',
         'variant_img_url',
+        'moto_media_url',
         'total_item',
         'wishlist',
         'page_slug_urls',
         'blog',
         'wsSettings'
+    ));
+}
+
+public function motoCatalog(Request $request, $slug)
+{
+    $store = Store::where('slug', $slug)->where('is_store_enabled', '1')->first();
+    if (!$store) {
+        return abort(404, 'Store not found');
+    }
+
+    $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+    $variantRelations = $hasMotoTable
+        ? ['categories.variants.chassisNumbers', 'categories.variants.motoDetail']
+        : ['categories.variants.chassisNumbers'];
+
+    $brands = Brand::with($variantRelations)
+        ->where('store_id', $store->id)
+        ->get();
+
+    $motos = collect();
+    foreach ($brands as $b) {
+        foreach ($b->categories as $cat) {
+            foreach ($cat->variants as $v) {
+                $v->setRelation('category', $cat);
+                $cat->setRelation('brand', $b);
+                $motos->push($v);
+            }
+        }
+    }
+
+    $selectedBrandId = $request->query('brand');
+    $selectedModelId = $request->query('model');
+    $searchQuery     = trim((string) $request->query('q', ''));
+
+    $brand_logo_url   = Utility::get_file('uploads/brand_image/');
+    $variant_img_url  = Utility::get_file('uploads/family_image/');
+    $moto_media_url   = Utility::get_file('uploads/moto_details/');
+    $page_slug_urls   = PageOption::where('store_id', $store->id)->get();
+    $blog             = Blog::where('store_id', $store->id)->first();
+
+    return view('storefront.theme10.motos', compact(
+        'store',
+        'brands',
+        'motos',
+        'selectedBrandId',
+        'selectedModelId',
+        'searchQuery',
+        'brand_logo_url',
+        'variant_img_url',
+        'moto_media_url',
+        'page_slug_urls',
+        'blog'
+    ));
+}
+
+public function brandView(Request $request, $slug, $brandId)
+{
+    $request->merge(['brand' => $brandId]);
+    $store = Store::where('slug', $slug)->where('is_store_enabled', '1')->first();
+    if (!$store) {
+        return abort(404, 'Store not found');
+    }
+
+    $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+    $variantRelations = $hasMotoTable
+        ? ['categories.variants.chassisNumbers', 'categories.variants.motoDetail']
+        : ['categories.variants.chassisNumbers'];
+
+    $brands = Brand::with($variantRelations)
+        ->where('store_id', $store->id)
+        ->get();
+
+    $activeBrand = $brands->firstWhere('id', (int) $brandId);
+    if (!$activeBrand) {
+        return abort(404, 'Brand not found');
+    }
+
+    $motos = collect();
+    foreach ($brands as $b) {
+        foreach ($b->categories as $cat) {
+            foreach ($cat->variants as $v) {
+                $v->setRelation('category', $cat);
+                $cat->setRelation('brand', $b);
+                $motos->push($v);
+            }
+        }
+    }
+
+    $selectedBrandId = (string) $activeBrand->id;
+    $selectedModelId = $request->query('model', '');
+    $searchQuery     = trim((string) $request->query('q', ''));
+
+    $brand_logo_url  = Utility::get_file('uploads/brand_image/');
+    $variant_img_url = Utility::get_file('uploads/family_image/');
+    $moto_media_url  = Utility::get_file('uploads/moto_details/');
+    $page_slug_urls  = PageOption::where('store_id', $store->id)->get();
+    $blog            = Blog::where('store_id', $store->id)->first();
+
+    return view('storefront.theme10.motos', compact(
+        'store',
+        'brands',
+        'activeBrand',
+        'motos',
+        'selectedBrandId',
+        'selectedModelId',
+        'searchQuery',
+        'brand_logo_url',
+        'variant_img_url',
+        'moto_media_url',
+        'page_slug_urls',
+        'blog'
+    ));
+}
+
+public function modelView(Request $request, $slug, $modelId)
+{
+    $store = Store::where('slug', $slug)->where('is_store_enabled', '1')->first();
+    if (!$store) {
+        return abort(404, 'Store not found');
+    }
+
+    $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+    $variantRelations = $hasMotoTable
+        ? ['variants.chassisNumbers', 'variants.motoDetail', 'brand']
+        : ['variants.chassisNumbers', 'brand'];
+
+    $model = \App\Models\ProductCategorie::with($variantRelations)->findOrFail($modelId);
+    $brand = $model->brand;
+
+    $siblingModels = $brand
+        ? \App\Models\ProductCategorie::where('brand_id', $brand->id)->get()
+        : collect([$model]);
+
+    $families = $model->variants;
+
+    $brand_logo_url  = Utility::get_file('uploads/brand_image/');
+    $variant_img_url = Utility::get_file('uploads/family_image/');
+    $moto_media_url  = Utility::get_file('uploads/moto_details/');
+    $page_slug_urls  = PageOption::where('store_id', $store->id)->get();
+    $blog            = Blog::where('store_id', $store->id)->first();
+
+    return view('storefront.theme10.modele', compact(
+        'store',
+        'brand',
+        'model',
+        'siblingModels',
+        'families',
+        'brand_logo_url',
+        'variant_img_url',
+        'moto_media_url',
+        'page_slug_urls',
+        'blog'
+    ));
+}
+
+public function motoDetail($slug, $variantId)
+{
+    $store = Store::where('slug', $slug)->where('is_store_enabled', '1')->first();
+    if (!$store) {
+        return abort(404, 'Store not found');
+    }
+
+    $hasMotoTable = \Illuminate\Support\Facades\Schema::hasTable('moto_details');
+    $relations = $hasMotoTable
+        ? ['category.brand', 'chassisNumbers', 'motoDetail']
+        : ['category.brand', 'chassisNumbers'];
+
+    $variant = \App\Models\ProductVariant::with($relations)->findOrFail($variantId);
+    $detail  = $hasMotoTable ? $variant->motoDetail : null;
+    $model   = $variant->category;
+    $brand   = $model ? $model->brand : null;
+
+    // Related models from same brand or same store
+    $relatedQuery = \App\Models\ProductVariant::with($relations)
+        ->where('id', '!=', $variant->id);
+    if ($brand) {
+        $brandCatIds = \App\Models\ProductCategorie::where('brand_id', $brand->id)->pluck('id');
+        $relatedQuery->whereIn('category_id', $brandCatIds);
+    }
+    $relatedMotos = $relatedQuery->limit(4)->get();
+
+    $brand_logo_url  = Utility::get_file('uploads/brand_image/');
+    $variant_img_url = Utility::get_file('uploads/family_image/');
+    $moto_media_url  = Utility::get_file('uploads/moto_details/');
+    $page_slug_urls  = PageOption::where('store_id', $store->id)->get();
+    $blog            = Blog::where('store_id', $store->id)->first();
+
+    return view('storefront.theme10.moto_detail', compact(
+        'store',
+        'variant',
+        'detail',
+        'model',
+        'brand',
+        'relatedMotos',
+        'brand_logo_url',
+        'variant_img_url',
+        'moto_media_url',
+        'page_slug_urls',
+        'blog'
     ));
 }
     public function index()
@@ -4115,6 +4341,36 @@ public function storeSlug($slug)
             $post['top_bar_messenger'] = $request->top_bar_messenger;
         } else {
             $post['enable_top_bar'] = 'off';
+        }
+
+        // Theme10 Hero Video, WhatsApp & Brand Stats settings
+        if ($theme == 'theme10') {
+            $post['enable_hero_video']  = ($request->enable_hero_video == 'on') ? 'on' : 'off';
+            $post['hero_video_url']     = trim((string) $request->input('hero_video_url', ''));
+            $post['store_whatsapp']     = trim((string) $request->input('store_whatsapp', ''));
+            $post['enable_brand_stats'] = ($request->enable_brand_stats == 'on') ? 'on' : 'off';
+
+            for ($si = 1; $si <= 4; $si++) {
+                $post['stat_' . $si . '_val'] = trim((string) $request->input('stat_' . $si . '_val', ''));
+                $post['stat_' . $si . '_lbl'] = trim((string) $request->input('stat_' . $si . '_lbl', ''));
+            }
+
+            if ($request->boolean('remove_hero_video_file')) {
+                $post['hero_video_file'] = '';
+            }
+            if ($request->hasFile('hero_video_file') && $request->file('hero_video_file')->isValid()) {
+                $vFile = $request->file('hero_video_file');
+                $vExt  = strtolower($vFile->getClientOriginalExtension());
+                if (in_array($vExt, ['mp4', 'webm', 'ogg', 'mov'], true)) {
+                    $vDir = public_path('storage/uploads/theme10/video');
+                    if (!is_dir($vDir)) {
+                        @mkdir($vDir, 0775, true);
+                    }
+                    $vName = 'hero_' . $store->id . '_' . time() . '.' . $vExt;
+                    $vFile->move($vDir, $vName);
+                    $post['hero_video_file'] = $vName;
+                }
+            }
         }
 
         foreach ($post as $key => $data) {
