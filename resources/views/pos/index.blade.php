@@ -163,21 +163,24 @@
                         <div class="input-group">
                             <span class="input-group-text bg-primary text-white"><i class="ti ti-barcode"></i></span>
                             <input type="text" id="scanChassisInput" class="form-control" 
-                                   placeholder="{{ __('Scanner ou saisir un numéro de châssis...') }}" autofocus>
+                                   placeholder="{{ __('Scanner ou rechercher par châssis, marque, modèle ou famille...') }}" autofocus>
+                            <button class="btn btn-outline-secondary d-none" type="button" id="scanClearBtn" title="{{ __('Effacer') }}">
+                                <i class="ti ti-x"></i>
+                            </button>
                             <button class="btn btn-primary" type="button" id="scanSearchBtn">
                                 <i class="ti ti-search me-1"></i>{{ __('Rechercher') }}
                             </button>
                         </div>
                     </div>
                     <div class="col-md-4 text-end">
-                        <small class="text-muted"><i class="ti ti-info-circle me-1"></i>{{ __('Scannez ou tapez le numéro de châssis') }}</small>
+                        <small class="text-muted"><i class="ti ti-info-circle me-1"></i>{{ __('Recherche par N° châssis, marque, modèle ou famille') }}</small>
                     </div>
                 </div>
                 <!-- Search Results -->
                 <div id="scanResults" class="mt-3" style="display:none;">
-                    <div class="table-responsive">
+                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
                         <table class="table table-sm table-hover mb-0">
-                            <thead class="table-light">
+                            <thead class="table-light sticky-top">
                                 <tr>
                                     <th>{{ __('Marque') }}</th>
                                     <th>{{ __('Modèle') }}</th>
@@ -1887,7 +1890,7 @@
                         <div class="alert alert-warning mb-0">
                             <i class="ti ti-search-off me-2"></i>
                             <strong>{{ __('Aucun résultat trouvé') }}</strong>
-                            <br><small class="text-muted">{{ __('Vérifiez le numéro de châssis et réessayez') }}</small>
+                            <br><small class="text-muted">{{ __('Vérifiez le N° de châssis, la marque, le modèle ou la famille et réessayez') }}</small>
                         </div>
                     </td></tr>`;
                     scanResultsDiv.style.display = 'block';
@@ -1900,10 +1903,13 @@
             });
         }
 
+        const scanClearBtn = document.getElementById('scanClearBtn');
         if (scanInput) {
             scanInput.addEventListener('input', function() {
+                const v = this.value.trim();
+                if (scanClearBtn) scanClearBtn.classList.toggle('d-none', v.length === 0);
                 clearTimeout(scanSearchTimeout);
-                scanSearchTimeout = setTimeout(() => performScanSearch(this.value.trim()), 300);
+                scanSearchTimeout = setTimeout(() => performScanSearch(v), 300);
             });
 
             scanInput.addEventListener('keydown', function(e) {
@@ -1915,10 +1921,20 @@
             });
         }
 
+        if (scanClearBtn) {
+            scanClearBtn.addEventListener('click', function() {
+                scanInput.value = '';
+                scanClearBtn.classList.add('d-none');
+                scanResultsDiv.style.display = 'none';
+                scanResultsBody.innerHTML = '';
+                scanInput.focus();
+            });
+        }
+
         document.getElementById('scanSearchBtn').addEventListener('click', function() {
             const query = scanInput.value.trim();
             if (!query) {
-                scanResultsBody.innerHTML = `<tr><td colspan="6" class="text-center text-warning py-3"><i class="ti ti-alert-circle me-2"></i>{{ __('Veuillez saisir un numéro de châssis') }}</td></tr>`;
+                scanResultsBody.innerHTML = `<tr><td colspan="6" class="text-center text-warning py-3"><i class="ti ti-alert-circle me-2"></i>{{ __('Veuillez saisir un N° de châssis, une marque, un modèle ou une famille') }}</td></tr>`;
                 scanResultsDiv.style.display = 'block';
                 return;
             }

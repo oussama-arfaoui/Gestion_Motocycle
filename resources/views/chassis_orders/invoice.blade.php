@@ -5,7 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Facture {{ $order->order_number }}</title>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+        @if(empty($isPdf))
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        @endif
+
+        @page {
+            size: A4 portrait;
+            margin: 8mm 10mm;
+        }
 
         :root {
             --primary: #1a1a2e;
@@ -22,203 +29,162 @@
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
         body {
-            font-family: 'Inter', 'Segoe UI', sans-serif;
-            background: #f0f2f5;
+            font-family: {{ !empty($isPdf) ? "'DejaVu Sans', Helvetica, Arial, sans-serif" : "'Inter', 'Segoe UI', Arial, sans-serif" }};
+            background: {{ !empty($isPdf) ? '#ffffff' : '#f0f2f5' }};
             color: #212529;
-            font-size: 13px;
-            line-height: 1.5;
+            font-size: {{ !empty($isPdf) ? '11.5px' : '12.5px' }};
+            line-height: 1.45;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
         }
 
-        /* ── Print / PDF buttons ── */
+        /* ── Print / PDF action bar (screen only) ── */
         .print-button-bar {
             display: flex;
-            justify-content: flex-end;
-            gap: 12px;
-            padding: 16px 40px;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 12px 24px;
             background: #1a1a2e;
         }
-        .btn-print, .btn-download {
+        .bar-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .bar-right {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .mode-pill {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
-            padding: 10px 24px;
+            gap: 6px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: .2px;
+        }
+        .mode-pill-client {
+            background: rgba(25, 135, 84, .18);
+            color: #6ee7b7;
+            border: 1px solid rgba(110, 231, 183, .35);
+        }
+        .mode-pill-archive {
+            background: rgba(244, 121, 30, .2);
+            color: #fdba74;
+            border: 1px solid rgba(253, 186, 116, .35);
+        }
+        .btn-switch, .btn-print, .btn-download {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 8px 16px;
             color: #fff;
             border: none;
             border-radius: 6px;
-            font-size: 14px;
+            font-size: 13px;
             font-weight: 600;
             cursor: pointer;
-            letter-spacing: .3px;
+            letter-spacing: .2px;
             transition: background .2s;
             text-decoration: none;
+            white-space: nowrap;
         }
+        .btn-switch { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); font-size: 12px; padding: 6px 12px; }
+        .btn-switch:hover { background: rgba(255,255,255,.22); }
         .btn-print { background: #f4791e; }
         .btn-print:hover { background: #f48c06; }
         .btn-download { background: #198754; }
         .btn-download:hover { background: #157347; }
 
-        /* ── Page wrapper ── */
+        /* ── Single-Page A4 Wrapper ── */
         .page {
-            max-width: 860px;
-            margin: 24px auto;
+            width: 100%;
+            max-width: {{ !empty($isPdf) ? '100%' : '800px' }};
+            margin: {{ !empty($isPdf) ? '0' : '18px auto' }};
             background: #ffffff;
-            box-shadow: 0 4px 30px rgba(0,0,0,.12);
-            border-radius: 4px;
+            box-shadow: {{ !empty($isPdf) ? 'none' : '0 4px 24px rgba(0,0,0,.10)' }};
+            border-radius: {{ !empty($isPdf) ? '0' : '6px' }};
             overflow: hidden;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
 
-        /* ── TOP HEADER ── */
+        /* ── TOP HEADER (table layout for 100% browser + DomPDF compatibility) ── */
         .inv-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            padding: 36px 40px 0;
+            display: table;
+            width: 100%;
+            table-layout: fixed;
+            padding: {{ !empty($isPdf) ? '6px 10px 8px' : '22px 32px 6px' }};
         }
-        .inv-header-left { max-width: 60%; }
+        .inv-header-left {
+            display: table-cell;
+            vertical-align: top;
+            width: 60%;
+            padding-right: 12px;
+        }
+        .inv-header-right {
+            display: table-cell;
+            vertical-align: top;
+            width: 40%;
+            text-align: right;
+            padding-top: 4px;
+        }
         .mobinardo-logo {
-            height: 60px;
+            height: {{ !empty($isPdf) ? '44px' : '50px' }};
+            max-width: 220px;
             width: auto;
             object-fit: contain;
             display: block;
-            margin-bottom: 14px;
-        }
-        .company-block { font-size: 12.5px; color: #212529; line-height: 1.75; }
-        .company-block .company-name {
-            font-weight: 800;
-            font-size: 13.5px;
-            letter-spacing: .3px;
-        }
-        .inv-header-right { text-align: right; white-space: nowrap; padding-top: 8px; }
-        .inv-header-right .facture-title {
-            font-size: 22px;
-            font-weight: 700;
-            color: #212529;
-        }
-        .inv-header-right .facture-title b { font-weight: 800; }
-        /* ── Electronic Signature ── */
-        .sig-section {
-            margin-top: 28px;
-        }
-        .sig-section-title {
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            color: #6c757d;
-            margin-bottom: 10px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-        .sig-section-title::before {
-            content: '';
-            display: inline-block;
-            width: 16px; height: 2px;
-            background: #f4791e;
-        }
-        .sig-canvas-wrap {
-            border: 1.5px dashed #ced4da;
-            border-radius: 8px;
-            background: #f8f9fa;
-            position: relative;
-            display: inline-block;
-        }
-        .sig-canvas-wrap canvas {
-            display: block;
-            border-radius: 8px;
-            cursor: crosshair;
-        }
-        .sig-canvas-placeholder {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            pointer-events: none;
-            font-size: 12px;
-            color: #adb5bd;
-            font-style: italic;
-        }
-        .sig-actions {
-            display: flex;
-            gap: 8px;
-            margin-top: 8px;
-        }
-        .btn-sig-clear {
-            padding: 7px 16px;
-            border: 1.5px solid #dee2e6;
-            background: #fff;
-            border-radius: 6px;
-            font-size: 12px;
-            cursor: pointer;
-            color: #6c757d;
-            transition: all .15s;
-        }
-        .btn-sig-clear:hover { border-color: #adb5bd; color: #212529; }
-        .btn-sig-validate {
-            padding: 7px 20px;
-            background: #1a1a2e;
-            color: #fff;
-            border: none;
-            border-radius: 6px;
-            font-size: 12px;
-            font-weight: 700;
-            cursor: pointer;
-            letter-spacing: .3px;
-            transition: background .15s;
-        }
-        .btn-sig-validate:hover { background: #f4791e; }
-        .btn-sig-validate:disabled { opacity: .6; cursor: not-allowed; }
-        .sig-saved-wrap { text-align: center; }
-        .sig-verified-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            background: #d1fae5;
-            color: #065f46;
-            border: 1px solid #6ee7b7;
-            border-radius: 20px;
-            padding: 4px 12px;
-            font-size: 11px;
-            font-weight: 700;
             margin-bottom: 8px;
         }
-        .sig-saved-img {
-            display: block;
-            border: 1.5px solid #dee2e6;
-            border-radius: 6px;
-            max-width: 260px;
-            max-height: 90px;
-            background: #fff;
+        .company-block {
+            font-size: {{ !empty($isPdf) ? '10.5px' : '11.5px' }};
+            color: #212529;
+            line-height: 1.5;
         }
-        .sig-meta {
-            font-size: 10px;
-            color: #6c757d;
+        .company-block .company-name {
+            font-weight: 800;
+            font-size: {{ !empty($isPdf) ? '12px' : '13px' }};
+            letter-spacing: .3px;
+            margin-bottom: 1px;
+        }
+        .inv-header-right .facture-title {
+            font-size: {{ !empty($isPdf) ? '17px' : '20px' }};
+            font-weight: 700;
+            color: #212529;
+            line-height: 1.25;
+        }
+        .inv-header-right .facture-title b { font-weight: 800; }
+        .inv-header-right .facture-date {
             margin-top: 5px;
-        }
-        #sigMsg {
-            font-size: 12px;
-            margin-top: 6px;
-            padding: 6px 10px;
-            border-radius: 4px;
-            display: none;
+            font-size: {{ !empty($isPdf) ? '10.5px' : '12px' }};
+            color: #495057;
+            font-weight: 500;
         }
 
-        /* ── STATUS bar ── */
+        /* ── STATUS bar (archive screen only) ── */
         .status-bar {
             display: flex;
             justify-content: flex-end;
-            padding: 8px 40px 0;
+            padding: 4px 32px 0;
             gap: 8px;
             align-items: center;
-            font-size: 12px;
+            font-size: 11.5px;
             color: #6c757d;
         }
         .badge {
             display: inline-block;
-            padding: 3px 12px;
+            padding: 2px 10px;
             border-radius: 20px;
-            font-size: 11px;
+            font-size: 10.5px;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: .5px;
@@ -228,31 +194,41 @@
         .badge-rejected  { background: #fee2e2; color: #991b1b; border: 1px solid #f87171; }
 
         /* ── BODY ── */
-        .invoice-body { padding: 24px 40px 36px; }
+        .invoice-body {
+            padding: {{ !empty($isPdf) ? '10px 10px 12px' : '16px 32px 18px' }};
+        }
 
-        /* ── Client box: "Facture à l'attention de" ── */
+        /* ── Client box (table layout for DomPDF + web) ── */
         .client-row {
-            display: flex;
-            align-items: stretch;
-            gap: 0;
-            border-bottom: 2.5px solid #212529;
-            padding-bottom: 18px;
-            margin-bottom: 26px;
+            display: table;
+            width: 100%;
+            table-layout: fixed;
+            border-bottom: 2px solid #212529;
+            padding-bottom: 12px;
+            margin-bottom: 16px;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .client-box-left {
+            display: table-cell;
+            vertical-align: middle;
             background: #f4efe4;
-            flex: 0 0 42%;
-            display: flex;
-            align-items: center;
-            padding: 18px 22px;
+            width: 38%;
+            padding: 12px 16px;
             font-weight: 700;
-            font-size: 13px;
+            font-size: {{ !empty($isPdf) ? '11.5px' : '12.5px' }};
         }
         .client-box-right {
-            flex: 1;
-            padding: 18px 0 18px 24px;
-            font-size: 13px;
-            line-height: 2;
+            display: table-cell;
+            vertical-align: middle;
+            padding: 10px 0 10px 18px;
+            font-size: {{ !empty($isPdf) ? '11.5px' : '12.5px' }};
+            line-height: 1.75;
+        }
+        .client-box-right.client-simple {
+            padding: 8px 12px;
+            background: #f9f7f2;
+            border-left: 3px solid #f4791e;
         }
         .client-box-right strong { font-weight: 700; }
 
@@ -260,114 +236,423 @@
         .items-table {
             width: 100%;
             border-collapse: collapse;
+            table-layout: fixed;
             margin-bottom: 0;
-            font-size: 13px;
+            font-size: {{ !empty($isPdf) ? '11px' : '12.5px' }};
         }
         .items-table thead tr {
             background: #f4791e;
             color: #212529;
         }
         .items-table th {
-            padding: 12px 14px;
+            padding: {{ !empty($isPdf) ? '8px 8px' : '10px 10px' }};
             font-weight: 700;
-            font-size: 12px;
+            font-size: {{ !empty($isPdf) ? '10.5px' : '11.5px' }};
             text-decoration: underline;
+            border: 1px solid #212529;
         }
         .items-table td {
-            padding: 14px 14px;
+            padding: {{ !empty($isPdf) ? '9px 8px' : '11px 10px' }};
             border: 1px solid #212529;
             vertical-align: top;
             background: #f4efe4;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
         }
-        .item-designation { font-weight: 700; font-size: 13px; }
-        .item-designation .sub-line { font-weight: 400; font-size: 13px; margin-top: 2px; }
+        .col-desig { width: 46%; text-align: left; }
+        .col-qty   { width: 8%;  text-align: center; }
+        .col-tva   { width: 10%; text-align: center; }
+        .col-pu    { width: 18%; text-align: right; }
+        .col-ttc   { width: 18%; text-align: right; }
+
+        .item-designation { font-weight: 700; font-size: {{ !empty($isPdf) ? '11.5px' : '12.5px' }}; }
+        .item-designation .sub-line { font-weight: 400; font-size: {{ !empty($isPdf) ? '10.5px' : '12px' }}; margin-top: 2px; }
         .item-designation .sub-line strong { font-weight: 700; }
-        .chassis-badge { font-weight: 400; }
-        .loc-badge { display: none; }
 
         /* ── Totals section ── */
         .totals-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 13px;
+            table-layout: fixed;
+            font-size: {{ !empty($isPdf) ? '11.5px' : '12.5px' }};
             margin-top: 0;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .totals-table td {
-            padding: 10px 16px;
+            padding: {{ !empty($isPdf) ? '7px 10px' : '9px 12px' }};
             border: 1px solid #212529;
             border-top: none;
         }
-        .totals-table .label-col { font-weight: 700; width: 70%; }
-        .totals-table .val-col { text-align: right; background: #f4efe4; }
-        .totals-table .total-ttc .label-col { font-weight: 700; text-decoration: underline; }
+        .totals-table .label-col {
+            font-weight: 700;
+            width: 64%;
+            background: #ffffff;
+        }
+        .totals-table .val-col {
+            width: 36%;
+            text-align: right;
+            background: #f4efe4;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .totals-table .total-ttc .label-col {
+            font-weight: 800;
+            text-decoration: underline;
+        }
+        .totals-table .total-ttc .val-col {
+            font-weight: 800;
+            font-size: {{ !empty($isPdf) ? '12.5px' : '13.5px' }};
+        }
 
-        /* ── Notes / Comment ── */
+        /* ── Notes / Amount in words ── */
         .notes-section {
-            margin-top: 24px;
+            margin-top: 12px;
             border-left: 3px solid #f4791e;
-            padding: 10px 16px;
+            padding: 8px 12px;
             background: #fffbf5;
             border-radius: 0 6px 6px 0;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .notes-section .notes-label {
-            font-size: 10px;
+            font-size: 9.5px;
             font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: 1px;
+            letter-spacing: .8px;
             color: #f4791e;
-            margin-bottom: 4px;
+            margin-bottom: 2px;
         }
-        .notes-section p { font-size: 13px; color: #212529; }
+        .notes-section p { font-size: {{ !empty($isPdf) ? '11px' : '12px' }}; color: #212529; }
 
-        /* ── Signature / validation zone (between totals and footer) ── */
+        /* ── Electronic Signature (archive only) ── */
         .validation-zone {
-            margin-top: 34px;
+            margin-top: 16px;
+            text-align: right;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .sig-section {
+            display: inline-block;
+            text-align: right;
+            max-width: 100%;
+        }
+        .sig-section-title {
+            font-size: 9.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1.2px;
+            color: #6c757d;
+            margin-bottom: 6px;
+        }
+        .sig-section-accent {
+            display: inline-block;
+            width: 14px;
+            height: 2px;
+            background: #f4791e;
+            vertical-align: middle;
+            margin-right: 5px;
+        }
+        .sig-canvas-wrap {
+            border: 1.5px dashed #ced4da;
+            border-radius: 8px;
+            background: #f8f9fa;
+            position: relative;
+            display: inline-block;
+            max-width: 100%;
+        }
+        .sig-canvas-wrap canvas {
+            display: block;
+            border-radius: 8px;
+            cursor: crosshair;
+            max-width: 100%;
+            height: auto;
+        }
+        .sig-canvas-placeholder {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            font-size: 11.5px;
+            color: #adb5bd;
+            font-style: italic;
+        }
+        .sig-actions {
             display: flex;
             justify-content: flex-end;
+            gap: 8px;
+            margin-top: 6px;
+        }
+        .btn-sig-clear {
+            padding: 6px 14px;
+            border: 1.5px solid #dee2e6;
+            background: #fff;
+            border-radius: 6px;
+            font-size: 11.5px;
+            cursor: pointer;
+            color: #6c757d;
+        }
+        .btn-sig-validate {
+            padding: 6px 16px;
+            background: #1a1a2e;
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            font-size: 11.5px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .btn-sig-validate:hover { background: #f4791e; }
+        .btn-sig-validate:disabled { opacity: .6; cursor: not-allowed; }
+        .sig-saved-wrap { text-align: right; }
+        .sig-verified-badge {
+            display: inline-block;
+            background: #d1fae5;
+            color: #065f46;
+            border: 1px solid #6ee7b7;
+            border-radius: 20px;
+            padding: 3px 10px;
+            font-size: 10px;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+        .sig-saved-img {
+            display: inline-block;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+            max-width: 220px;
+            max-height: 68px;
+            background: #fff;
+        }
+        .sig-meta {
+            font-size: 9.5px;
+            color: #6c757d;
+            margin-top: 3px;
+        }
+        #sigMsg {
+            font-size: 11.5px;
+            margin-top: 6px;
+            padding: 5px 10px;
+            border-radius: 4px;
+            display: none;
+        }
+
+        /* ── Stamp & Signature zone (simple client invoice) ── */
+        .stamp-sig-zone {
+            display: table;
+            width: 100%;
+            margin-top: {{ !empty($isPdf) ? '28px' : '32px' }};
+            margin-bottom: {{ !empty($isPdf) ? '14px' : '18px' }};
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+        .stamp-sig-spacer {
+            display: table-cell;
+            width: 55%;
+        }
+        .stamp-sig-box {
+            display: table-cell;
+            width: 45%;
+            vertical-align: top;
+            text-align: center;
+            border: 1px dashed #cbd5e1;
+            border-radius: 8px;
+            padding: 10px 14px;
+            height: {{ !empty($isPdf) ? '125px' : '135px' }};
+            background: #ffffff;
+        }
+        .stamp-sig-title {
+            font-size: {{ !empty($isPdf) ? '10.5px' : '11.5px' }};
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: #475569;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #e2e8f0;
         }
 
         /* ── Footer ── */
         .invoice-footer {
-            margin-top: 60px;
-            padding: 16px 40px 26px;
+            margin-top: {{ !empty($isPdf) ? '20px' : '24px' }};
+            padding: 12px 24px 16px;
+            border-top: 1px solid #e9ecef;
             text-align: center;
-            font-size: 11px;
+            font-size: {{ !empty($isPdf) ? '9.5px' : '10.5px' }};
             color: #212529;
-            line-height: 1.8;
+            line-height: 1.6;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .invoice-footer .footer-line2 { color: #6c757d; }
 
-        /* ── Divider ── */
-        .section-divider {
-            height: 1px;
-            background: #dee2e6;
-            margin: 28px 0;
+        /* ── MOBILE RESPONSIVE (fits 1 single compact page with 0 horizontal overflow) ── */
+        @media screen and (max-width: 768px) {
+            body {
+                background: #ffffff;
+                font-size: 11px;
+                line-height: 1.38;
+            }
+            .print-button-bar {
+                padding: 10px 12px;
+                gap: 8px;
+            }
+            .bar-left, .bar-right {
+                width: 100%;
+                justify-content: space-between;
+            }
+            .btn-print, .btn-download {
+                flex: 1 1 45%;
+                padding: 8px 10px;
+                font-size: 12px;
+            }
+            .page {
+                margin: 0;
+                border-radius: 0;
+                box-shadow: none;
+                max-width: 100%;
+            }
+            .inv-header {
+                padding: 14px 12px 6px;
+            }
+            .inv-header-left { width: 58%; padding-right: 8px; }
+            .inv-header-right { width: 42%; padding-top: 2px; }
+            .mobinardo-logo {
+                height: 34px;
+                margin-bottom: 6px;
+            }
+            .company-block {
+                font-size: 9.5px;
+                line-height: 1.4;
+            }
+            .company-block .company-name { font-size: 11px; }
+            .inv-header-right .facture-title { font-size: 14px; }
+            .inv-header-right .facture-date { font-size: 10px; margin-top: 3px; }
+
+            .status-bar { padding: 4px 12px 0; font-size: 10.5px; }
+            .invoice-body { padding: 10px 12px 12px; }
+
+            .client-row {
+                padding-bottom: 8px;
+                margin-bottom: 12px;
+            }
+            .client-box-left {
+                width: 34%;
+                padding: 8px 8px;
+                font-size: 10.5px;
+            }
+            .client-box-right {
+                padding: 6px 0 6px 10px;
+                font-size: 10.5px;
+                line-height: 1.55;
+            }
+
+            .items-table { font-size: 10px; }
+            .items-table th {
+                padding: 7px 4px;
+                font-size: 9.5px;
+            }
+            .items-table td {
+                padding: 7px 4px;
+            }
+            .col-desig { width: 42%; }
+            .col-qty   { width: 8%; }
+            .col-tva   { width: 10%; }
+            .col-pu    { width: 20%; }
+            .col-ttc   { width: 20%; }
+
+            .item-designation { font-size: 10.5px; }
+            .item-designation .sub-line { font-size: 9.5px; }
+
+            .totals-table { font-size: 10.5px; }
+            .totals-table td { padding: 7px 8px; }
+            .totals-table .label-col { width: 60%; }
+            .totals-table .val-col { width: 40%; }
+            .totals-table .total-ttc .val-col { font-size: 11.5px; }
+
+            .notes-section {
+                margin-top: 10px;
+                padding: 7px 10px;
+            }
+            .notes-section .notes-label { font-size: 8.5px; }
+            .notes-section p { font-size: 10.5px; }
+
+            .validation-zone { margin-top: 12px; }
+            .sig-saved-img { max-width: 170px; max-height: 55px; }
+            .stamp-sig-zone { margin-top: 18px; margin-bottom: 8px; }
+            .stamp-sig-spacer { width: 42%; }
+            .stamp-sig-box { width: 58%; height: 95px; padding: 8px 10px; }
+            .stamp-sig-title { font-size: 9.5px; }
+
+            .invoice-footer {
+                margin-top: 14px;
+                padding: 10px 12px 14px;
+                font-size: 9px;
+                line-height: 1.5;
+            }
         }
 
-        /* ── PRINT styles ── */
+        /* ── PRINT styles (strictly 1 single A4 page on both desktop & mobile browsers) ── */
         @media print {
-            body { background: #fff; font-size: 11px; }
-            .no-print { display: none !important; }
-            .page {
-                max-width: 100%;
-                margin: 0;
-                box-shadow: none;
-                border-radius: 0;
-                position: relative;
-                min-height: 100vh;
-                padding-bottom: 70px;
+            html, body {
+                background: #ffffff !important;
+                font-size: 11px !important;
+                line-height: 1.38 !important;
+                margin: 0 !important;
+                padding: 0 !important;
             }
+            .no-print { display: none !important; }
             .status-bar { display: none !important; }
-            .client-box-left { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .items-table thead tr { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .items-table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .totals-table .val-col { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .page {
+                max-width: 100% !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                box-shadow: none !important;
+                border-radius: 0 !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+            .inv-header { padding: 6px 10px 6px !important; }
+            .mobinardo-logo { height: 42px !important; margin-bottom: 6px !important; }
+            .company-block { font-size: 10px !important; line-height: 1.45 !important; }
+            .inv-header-right .facture-title { font-size: 17px !important; }
+            .invoice-body { padding: 10px 10px 8px !important; }
+            .client-row { padding-bottom: 8px !important; margin-bottom: 12px !important; }
+            .client-box-left {
+                padding: 10px 12px !important;
+                font-size: 11px !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .client-box-right { padding: 8px 0 8px 14px !important; font-size: 11px !important; line-height: 1.6 !important; }
+            .items-table { font-size: 10.5px !important; }
+            .items-table thead tr {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .items-table th { padding: 7px 8px !important; font-size: 10px !important; }
+            .items-table td {
+                padding: 8px 8px !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .totals-table { font-size: 11px !important; }
+            .totals-table td { padding: 6px 10px !important; }
+            .totals-table .val-col {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .notes-section { margin-top: 10px !important; padding: 6px 10px !important; }
+            .validation-zone { margin-top: 12px !important; }
+            .sig-saved-img { max-height: 60px !important; }
+            .stamp-sig-zone { margin-top: 26px !important; margin-bottom: 12px !important; }
+            .stamp-sig-box { height: 125px !important; }
             .invoice-footer {
-                position: absolute;
-                bottom: 0;
-                left: 0;
-                right: 0;
-                margin-top: 0;
+                margin-top: 16px !important;
+                padding: 10px 10px 6px !important;
+                font-size: 9.5px !important;
             }
         }
     </style>
@@ -406,8 +691,37 @@
         }
     }
 
-    $logo        = \App\Models\Utility::get_file('uploads/logo');
+    $isPdf       = !empty($isPdf);
+    $isSimple    = isset($isSimple) ? (bool) $isSimple : request()->boolean('simple');
+
+    $logo         = \App\Models\Utility::get_file('uploads/logo');
     $company_logo = \App\Models\Utility::GetLogo();
+    $logoFileName = !empty($company_logo) ? $company_logo : 'logo-dark.png';
+    $logoSrc      = $logo . '/' . $logoFileName . '?timestamp=' . time();
+
+    // For DomPDF: embed logo as base64 from local disk if available so PDF always renders fast & reliably
+    if ($isPdf) {
+        $candidatePaths = [
+            public_path('storage/uploads/logo/' . $logoFileName),
+            storage_path('uploads/logo/' . $logoFileName),
+            public_path('uploads/logo/' . $logoFileName),
+            base_path('storage/uploads/logo/' . $logoFileName),
+        ];
+        foreach ($candidatePaths as $cp) {
+            if (is_file($cp) && is_readable($cp)) {
+                $ext = strtolower(pathinfo($cp, PATHINFO_EXTENSION));
+                $mime = match ($ext) {
+                    'jpg', 'jpeg' => 'image/jpeg',
+                    'gif'         => 'image/gif',
+                    'webp'        => 'image/webp',
+                    'svg'         => 'image/svg+xml',
+                    default       => 'image/png',
+                };
+                $logoSrc = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($cp));
+                break;
+            }
+        }
+    }
 
     $cur         = $store->currency ?? 'MAD';
     $storeName   = $store->name ?? 'MOBI-NARDO';
@@ -415,35 +729,64 @@
     $storeCity   = $store->city ?? 'NOUACEUR - CASABLANCA';
     $storePhone  = $store->whatsapp_number ?? '+212 664 35 13 12';
     $storeEmail  = 'contact@mobi-nardo.com';
-    $storeCountry= trim(($store->city ?? '') . ($store->state ? ', '.$store->state : '') . ($store->country ? ', '.$store->country : ''));
 
-    /* Legal / registration numbers shown in the footer (static company data) */
+    /* Legal / registration numbers shown in the footer */
     $storeIF       = '60220807';
     $storePatente  = '72000550';
     $storeRC       = '611061';
     $storeICE      = '00340264500001';
     $storeFooterTel= '0664.35.13.12';
 
-    $subtotalHT  = $order->items->sum('price');
+    /* ── TVA (20%) & HT / TTC Calculation ──
+     * Selling prices entered in POS / Excel are TTC (20% VAT included).
+     * Only if an order explicitly saved TVA > 0 AND total_price == itemsSum * (1 + tva/100)
+     * do we treat item prices as HT.
+     */
+    $rawTva      = floatval($order->tva ?? 0);
+    $tvaRate     = $rawTva > 0 ? $rawTva : 20.0;
+    $itemsSum    = floatval($order->items->sum('price'));
     $discount    = floatval($order->discount ?? 0);
-    $htNet       = $subtotalHT - $discount;
-    $tvaRate     = floatval($order->tva ?? 0);
-    $tvaAmount   = $htNet * $tvaRate / 100;
-    $totalTTC    = $htNet + $tvaAmount;
+    $storedTotal = floatval($order->total_price ?? 0);
+
+    $pricesAreHT = ($rawTva > 0) && ($itemsSum > 0) && (abs($storedTotal - ($itemsSum * (1 + $rawTva / 100))) < 1.0);
+
+    if ($pricesAreHT) {
+        $htNet     = max(0, round($itemsSum - $discount, 2));
+        $tvaAmount = round($htNet * $tvaRate / 100, 2);
+        $totalTTC  = round($htNet + $tvaAmount, 2);
+    } else {
+        $totalTTC  = max(0, round($itemsSum - $discount, 2));
+        $htNet     = round($totalTTC / (1 + $tvaRate / 100), 2);
+        $tvaAmount = round($totalTTC - $htNet, 2);
+    }
+
     $amountWords = numberToFrench($totalTTC, $cur);
+    $invoiceDate = $order->created_at ? $order->created_at->format('d/m/Y') : now()->format('d/m/Y');
+    $tvaLabel    = rtrim(rtrim(number_format($tvaRate, 2, ',', ''), '0'), ',');
 ?>
 
-    @if(empty($isPdf))
-    <!-- Print / PDF buttons -->
+    @if(!$isPdf)
+    <!-- Top Print / PDF / Mode Bar (screen only) -->
     <div class="print-button-bar no-print">
-        <a class="btn-download" href="{{ route('chassis-orders.invoice-pdf', ['id' => $order->id, 'simple' => request('simple')]) }}">
-            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-            Télécharger PDF
-        </a>
-        <button class="btn-print" onclick="window.print()">
-            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6z"/></svg>
-            Imprimer la facture
-        </button>
+        <div class="bar-left">
+            @if($isSimple)
+                <span class="mode-pill mode-pill-client">Version Client (Simple)</span>
+                <a class="btn-switch" href="{{ route('chassis-orders.invoice', $order->id) }}">Voir version Archivage</a>
+            @else
+                <span class="mode-pill mode-pill-archive">Version Archivage</span>
+                <a class="btn-switch" href="{{ route('chassis-orders.invoice', ['id' => $order->id, 'simple' => 1]) }}">Voir version Client</a>
+            @endif
+        </div>
+        <div class="bar-right">
+            <a class="btn-download" href="{{ route('chassis-orders.invoice-pdf', ['id' => $order->id, 'simple' => $isSimple ? 1 : null]) }}">
+                <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                Télécharger PDF
+            </a>
+            <button class="btn-print" onclick="window.print()">
+                <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6z"/></svg>
+                Imprimer
+            </button>
+        </div>
     </div>
     @endif
 
@@ -452,10 +795,7 @@
         <!-- ── TOP HEADER ── -->
         <div class="inv-header">
             <div class="inv-header-left">
-                <!-- ========   change your logo hear   ============ -->
-                <img src="{{ $logo . '/' . (isset($company_logo) && !empty($company_logo) ? $company_logo : 'logo-dark.png') . '?timestamp=' . time() }}"
-                     alt="{{ $storeName }}"
-                     class="mobinardo-logo">
+                <img src="{{ $logoSrc }}" alt="{{ $storeName }}" class="mobinardo-logo">
                 <div class="company-block">
                     <div class="company-name">{{ strtoupper($storeName) }}</div>
                     @if($storeAddr)<div>{{ $storeAddr }}</div>@endif
@@ -466,11 +806,12 @@
             </div>
             <div class="inv-header-right">
                 <div class="facture-title">Facture N° : <b>{{ $order->order_number }}</b></div>
+                <div class="facture-date">Date : <strong>{{ $invoiceDate }}</strong></div>
             </div>
         </div>
 
-        @if(!request('simple'))
-        <!-- ── STATUS bar (screen only) ── -->
+        @if(!$isSimple && !$isPdf)
+        <!-- ── STATUS bar (archive screen only) ── -->
         <div class="status-bar no-print">
             <span>Statut :</span>
             @if($order->status == 'pending')
@@ -488,10 +829,10 @@
 
             <!-- Client box -->
             <div class="client-row">
-                @if(!request('simple'))
+                @if(!$isSimple)
                 <div class="client-box-left">Facture à l'attention de :</div>
                 @endif
-                <div class="client-box-right">
+                <div class="client-box-right {{ $isSimple ? 'client-simple' : '' }}">
                     <div><strong>Nom du client :</strong> {{ $order->customer_name ?: '—' }}</div>
                     @if($order->doc_type || $order->doc_number)
                     <div><strong>{{ $order->doc_type ?: 'CIN' }} :</strong> {{ $order->doc_number ?: '—' }}</div>
@@ -506,31 +847,38 @@
             <table class="items-table">
                 <thead>
                     <tr>
-                        <th>Désignation</th>
-                        <th style="width:60px;text-align:center;">Qté</th>
-                        <th style="width:70px;text-align:center;">TVA</th>
-                        <th style="width:110px;text-align:right;">Prix U.N</th>
-                        <th style="width:120px;text-align:right;">Montant TTC</th>
+                        <th class="col-desig">Désignation</th>
+                        <th class="col-qty">Qté</th>
+                        <th class="col-tva">TVA</th>
+                        <th class="col-pu">Prix U. HT</th>
+                        <th class="col-ttc">Montant TTC</th>
                     </tr>
                 </thead>
                 <tbody>
                     @foreach($order->items as $i => $item)
                     <?php
-                        $itemTVA    = $item->price * $tvaRate / 100;
-                        $itemTTC    = $item->price + $itemTVA;
+                        if ($pricesAreHT) {
+                            $itemHT  = round(floatval($item->price), 2);
+                            $itemTTC = round($itemHT * (1 + $tvaRate / 100), 2);
+                        } else {
+                            $itemTTC = round(floatval($item->price), 2);
+                            $itemHT  = round($itemTTC / (1 + $tvaRate / 100), 2);
+                        }
                     ?>
                     <tr>
-                        <td>
-                            <div class="item-designation">{{ $item->brand_name }} {{ $item->model_name }}</div>
+                        <td class="col-desig">
+                            <div class="item-designation">{{ trim(($item->brand_name ?? '') . ' ' . ($item->model_name ?? '')) ?: ($item->family_name ?? 'Moto') }}</div>
+                            @if($item->chassis_number)
                             <div class="sub-line"><strong>N°chassis :</strong> {{ $item->chassis_number }}</div>
+                            @endif
                             @if($item->family_name)
-                            <div class="sub-line"><strong>Couleur :</strong> {{ $item->family_name }}</div>
+                            <div class="sub-line"><strong>Couleur / Famille :</strong> {{ $item->family_name }}</div>
                             @endif
                         </td>
-                        <td style="text-align:center;">1</td>
-                        <td style="text-align:center;">{{ number_format($tvaRate, 0) }}%</td>
-                        <td style="text-align:right;">{{ number_format($item->price, 2, ',', ' ') }}</td>
-                        <td style="text-align:right;">{{ number_format($itemTTC, 2, ',', ' ') }}</td>
+                        <td class="col-qty">1</td>
+                        <td class="col-tva">{{ $tvaLabel }}%</td>
+                        <td class="col-pu">{{ number_format($itemHT, 2, ',', ' ') }}</td>
+                        <td class="col-ttc">{{ number_format($itemTTC, 2, ',', ' ') }}</td>
                     </tr>
                     @endforeach
                 </tbody>
@@ -549,7 +897,7 @@
                 </tr>
                 @endif
                 <tr>
-                    <td class="label-col">TVA</td>
+                    <td class="label-col">TVA ({{ $tvaLabel }}%)</td>
                     <td class="val-col">{{ number_format($tvaAmount, 2, ',', ' ') }}</td>
                 </tr>
                 <tr class="total-ttc">
@@ -558,56 +906,48 @@
                 </tr>
             </table>
 
-            @if(!request('simple'))
-            <!-- Amount in words -->
-            <div class="notes-section" style="margin-top:20px;">
+            @if(!$isSimple)
+            <!-- Amount in words (archive) -->
+            <div class="notes-section">
                 <div class="notes-label">Arrêtée la présente facture à la somme de</div>
                 <p>{{ $amountWords }}</p>
             </div>
-            @endif
 
-            @if(!request('simple'))
-            @if($order->notes || ($order->comment ?? false))
             @if($order->notes)
-            <div class="notes-section" style="margin-top:10px;">
+            <div class="notes-section" style="margin-top:8px;">
                 <div class="notes-label">Notes</div>
                 <p>{{ $order->notes }}</p>
             </div>
             @endif
+
             @if(!empty($order->comment))
-            <div class="notes-section" style="margin-top:10px;border-left-color:#0ea5e9;background:#f0f9ff;">
+            <div class="notes-section" style="margin-top:8px;border-left-color:#0ea5e9;background:#f0f9ff;">
                 <div class="notes-label" style="color:#0ea5e9;">Commentaire</div>
                 <p>{{ $order->comment }}</p>
             </div>
             @endif
-            @endif
-            @endif
 
-            @if(!request('simple'))
-            <!-- Electronic signature -->
+            <!-- Electronic signature (archive) -->
             <div class="validation-zone">
-                <div class="sig-section" style="margin-top:0;text-align:right;">
-                    <div class="sig-section-title" style="justify-content:flex-end;">Signature électronique de validation</div>
+                <div class="sig-section">
+                    <div class="sig-section-title">
+                        <span class="sig-section-accent"></span>Signature électronique de validation
+                    </div>
 
                     @if($order->signature)
-                        {{-- Already signed: show saved signature --}}
                         <div class="sig-saved-wrap">
-                            <div class="sig-verified-badge">
-                                <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                                Facture validée et signée
-                            </div>
-                            <img src="{{ $order->signature }}" alt="Signature" class="sig-saved-img">
+                            <div class="sig-verified-badge">&#10003; Facture validée et signée</div>
+                            <div><img src="{{ $order->signature }}" alt="Signature" class="sig-saved-img"></div>
                             <div class="sig-meta">
-                                Signé le {{ $order->signed_at ? $order->signed_at->format('d/m/Y \\u00e0 H:i') : '' }}
+                                Signé le {{ $order->signed_at ? $order->signed_at->format('d/m/Y à H:i') : '' }}
                                 @if($order->signer) &nbsp;&bull;&nbsp; {{ $order->signer->name }} @endif
                             </div>
                         </div>
-                    @else
+                    @elseif(!$isPdf)
                         @auth
-                            @if(Auth::user()->type === 'admin')
-                                {{-- Canvas signature pad --}}
+                            @if(in_array(Auth::user()->type, ['Owner', 'admin', 'super admin'], true))
                             <div class="sig-canvas-wrap no-print" id="sigWrap">
-                                <canvas id="sigCanvas" width="300" height="110"></canvas>
+                                <canvas id="sigCanvas" width="280" height="96"></canvas>
                                 <div class="sig-canvas-placeholder" id="sigPlaceholder">Dessinez votre signature ici</div>
                             </div>
                             <div class="sig-actions no-print">
@@ -618,12 +958,20 @@
                             </div>
                             <div id="sigMsg"></div>
                             @else
-                                <div style="color:#6c757d;font-size:12px;font-style:italic;">Seul un admin peut signer cette facture.</div>
+                                <div class="no-print" style="color:#6c757d;font-size:11px;font-style:italic;">Seul un admin peut signer cette facture.</div>
                             @endif
                         @else
-                            <div style="color:#6c757d;font-size:12px;font-style:italic;">Connectez-vous en tant qu'admin pour signer.</div>
+                            <div class="no-print" style="color:#6c757d;font-size:11px;font-style:italic;">Connectez-vous en tant qu'admin pour signer.</div>
                         @endauth
                     @endif
+                </div>
+            </div>
+            @else
+            <!-- Cachet & Signature space (client simple invoice) -->
+            <div class="stamp-sig-zone">
+                <div class="stamp-sig-spacer"></div>
+                <div class="stamp-sig-box">
+                    <div class="stamp-sig-title">Cachet &amp; Signature</div>
                 </div>
             </div>
             @endif
@@ -638,14 +986,15 @@
     </div><!-- /page -->
 
 @auth
+@if(!$isPdf && !$isSimple)
 <script>
 (function() {
-    const canvas  = document.getElementById('sigCanvas');
+    const canvas = document.getElementById('sigCanvas');
     if (!canvas) return;
-    const ctx     = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     const placeholder = document.getElementById('sigPlaceholder');
-    let drawing   = false;
-    let hasDrawn  = false;
+    let drawing = false;
+    let hasDrawn = false;
 
     ctx.strokeStyle = '#1a1a2e';
     ctx.lineWidth   = 2;
@@ -655,7 +1004,9 @@
     function getPos(e) {
         const rect = canvas.getBoundingClientRect();
         const src  = e.touches ? e.touches[0] : e;
-        return { x: src.clientX - rect.left, y: src.clientY - rect.top };
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return { x: (src.clientX - rect.left) * scaleX, y: (src.clientY - rect.top) * scaleY };
     }
 
     function startDraw(e) {
@@ -734,6 +1085,7 @@
     };
 })();
 </script>
+@endif
 @endauth
 
 </body>

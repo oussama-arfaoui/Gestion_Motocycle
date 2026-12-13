@@ -635,10 +635,18 @@
     }
 
     window.openMotoDetailsModal = function(variantId, variantName) {
+        const modalEl = document.getElementById('motoDetailsModal');
+        if (!modalEl) return;
+        if (modalEl.parentNode !== document.body) {
+            document.body.appendChild(modalEl);
+        }
+
         document.getElementById('mdwVariantId').value = variantId;
         document.getElementById('mdwVariantName').textContent = variantName || '';
         document.getElementById('mdwVariantCrumb').textContent = '';
-        document.getElementById('mdwLoading').style.display = 'block';
+        const loadingEl = document.getElementById('mdwLoading');
+        loadingEl.innerHTML = `<div class="spinner-border text-primary" role="status"></div><p class="text-muted mt-2 mb-0">{{ __('Chargement des détails de la moto...') }}</p>`;
+        loadingEl.style.display = 'block';
         document.getElementById('motoDetailsForm').style.display = 'none';
         setStep(1);
 
@@ -648,13 +656,19 @@
             if (el) el.value = '';
         });
 
-        const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('motoDetailsModal'));
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
         modal.show();
 
         fetch(`/families/${variantId}/moto-details`, {
             headers: { 'Accept': 'application/json' }
         })
-        .then(r => r.json())
+        .then(async r => {
+            const txt = await r.text();
+            let parsed;
+            try { parsed = JSON.parse(txt); } catch (e) { throw new Error('HTTP ' + r.status); }
+            if (!r.ok) throw new Error(parsed.message || ('HTTP ' + r.status));
+            return parsed;
+        })
         .then(data => {
             if (!data.success) {
                 alert(data.message || 'Erreur');

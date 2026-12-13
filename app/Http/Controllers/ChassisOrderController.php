@@ -32,27 +32,196 @@ class ChassisOrderController extends Controller
         }
         $storeId = Auth::user()->current_store;
 
-        $orders = ChassisOrder::with('items')
+        $orders = ChassisOrder::with(['items.variant.category.brand', 'items.variant.category.parent.brand'])
             ->where('store_id', $storeId)
             ->orderBy('order_number', 'desc')
             ->get();
 
+        // Known brand names sorted longest-first for clean Marque → Modèle → Famille display on imported rows
+        $knownBrands = \App\Models\Brand::orderByRaw('CHAR_LENGTH(name) DESC')->pluck('name')->filter()->values()->all();
+
+        $avoirOrders  = $orders->filter(fn($o) => $o->is_avoir);
+        $normalOrders = $orders->filter(fn($o) => !$o->is_avoir);
+
+        // Count how many orders reference each chassis number (highlights multi-event history like Avoir -> Resale)
+        $chassisOccurrenceMap = [];
+        foreach ($orders as $ord) {
+            foreach ($ord->items as $it) {
+                $normCh = mb_strtolower(preg_replace('/[\x{00A0}\s]+/u', '', trim((string) ($it->chassis_number ?? ''))));
+                if ($normCh !== '') {
+                    $chassisOccurrenceMap[$normCh] = ($chassisOccurrenceMap[$normCh] ?? 0) + 1;
+                }
+            }
+        }
+
         $stats = [
             'total'     => $orders->count(),
-            'pending'   => $orders->where('status', 'pending')->count(),
-            'validated' => $orders->where('status', 'validated')->count(),
-            'rejected'  => $orders->where('status', 'rejected')->count(),
+            'normal'    => $normalOrders->count(),
+            'avoir'     => $avoirOrders->count(),
+            'pending'   => $normalOrders->where('status', 'pending')->count(),
+            'validated' => $normalOrders->where('status', 'validated')->count(),
+            'rejected'  => $normalOrders->where('status', 'rejected')->count(),
         ];
 
         $lastOrderNumber = $orders->first() ? $orders->first()->order_number : null;
 
-        return view('chassis_orders.index', compact('orders', 'stats', 'lastOrderNumber'));
+        // Map any active CustomerDebt remaining balance to its matching order (1 query, zero N+1)
+        $orderDebtMap = [];
+        $storeDebts = \App\Models\CustomerDebt::where('store_id', $storeId)
+            ->where('remaining_amount', '>', 0)
+            ->get();
+        if ($storeDebts->isNotEmpty()) {
+            foreach ($orders as $ord) {
+                $ordNum = trim((string) ($ord->order_number ?? ''));
+                if ($ordNum === '') continue;
+                foreach ($storeDebts as $d) {
+                    if (!empty($d->order_info) && stripos((string) $d->order_info, $ordNum) !== false) {
+                        $orderDebtMap[$ord->id] = ($orderDebtMap[$ord->id] ?? 0) + (float) $d->remaining_amount;
+                    }
+                }
+            }
+        }
+
+        return view('chassis_orders.index', compact('orders', 'stats', 'lastOrderNumber', 'knownBrands', 'chassisOccurrenceMap', 'orderDebtMap'));
+    }
+
+    private function findLinkedCustomerDebt(ChassisOrder $order): ?\App\Models\CustomerDebt
+    {
+        $ordNum = trim((string) ($order->order_number ?? ''));
+        if ($ordNum === '') {
+            return null;
+        }
+        return \App\Models\CustomerDebt::where('store_id', $order->store_id)
+            ->where('order_info', 'like', '%' . $ordNum . '%')
+            ->orderBy('id', 'desc')
+            ->first();
     }
 
     public function show($id)
     {
         $order = ChassisOrder::with('items')->findOrFail($id);
-        return response()->json(['order' => $order]);
+        $debt  = $this->findLinkedCustomerDebt($order);
+        return response()->json(['order' => $order, 'debt' => $debt]);
+    }
+
+    /**
+     * Full chronological traceability timeline for a given chassis number:
+     * Stock (/brands) status + all Orders / Factures d'Avoir / Retours + linked /flux-financier entries.
+     */
+    public function chassisHistory(Request $request)
+    {
+        $rawChassis = trim((string) $request->query('chassis', ''));
+        $cleanCh = preg_replace('/[\x{00A0}\s]+/u', '', $rawChassis);
+        if ($cleanCh === '') {
+            return response()->json(['success' => false, 'message' => __('Numéro de châssis requis.')], 422);
+        }
+
+        $normLower = mb_strtolower($cleanCh);
+        $knownBrands = \App\Models\Brand::orderByRaw('CHAR_LENGTH(name) DESC')->pluck('name')->filter()->values()->all();
+
+        // 1. Current /brands stock status
+        $stockRec = ChassisNumber::with(['variant.category.brand', 'variant.category.parent.brand'])
+            ->whereRaw('LOWER(REPLACE(TRIM(chassis_number), " ", "")) = ?', [$normLower])
+            ->first();
+
+        $stockInfo = null;
+        if ($stockRec) {
+            $var = $stockRec->variant;
+            $cat = $var ? $var->category : null;
+            $parentCat = $cat ? $cat->parent : null;
+            $br  = ($cat && $cat->brand) ? $cat->brand : ($parentCat ? $parentCat->brand : null);
+            $stockInfo = [
+                'in_stock' => true,
+                'location' => $stockRec->location ?? 'DEPOT',
+                'date'     => $stockRec->date ? Carbon::parse($stockRec->date)->format('d/m/Y') : null,
+                'path'     => implode(' → ', array_filter([
+                    $br ? $br->name : null,
+                    $parentCat ? $parentCat->name : ($cat ? $cat->name : null),
+                    $var ? $var->name : null,
+                ])),
+            ];
+        } else {
+            $stockInfo = ['in_stock' => false];
+        }
+
+        // 2. All orders/avoirs mentioning this chassis (chronological)
+        $matchingItems = ChassisOrderItem::with(['order', 'variant.category.brand', 'variant.category.parent.brand'])
+            ->whereRaw('LOWER(REPLACE(TRIM(chassis_number), " ", "")) = ?', [$normLower])
+            ->get();
+
+        $orderIds = [];
+        $events = [];
+        foreach ($matchingItems as $it) {
+            $ord = $it->order;
+            if (!$ord) continue;
+            $orderIds[] = $ord->id;
+            $h = $it->resolveHierarchy($knownBrands);
+            $vehiclePath = implode(' → ', array_filter([$h['brand'], $h['model'], $h['family']]));
+
+            $eventType = 'sale';
+            if ($ord->is_avoir) {
+                $eventType = 'avoir';
+            } elseif ($ord->is_returned_to_stock) {
+                $eventType = 'return_stock';
+            } elseif ($ord->status === 'rejected') {
+                $eventType = 'rejected';
+            }
+
+            $events[] = [
+                'order_id'            => $ord->id,
+                'order_number'        => $ord->order_number,
+                'credit_note_number'  => $ord->display_credit_note_number,
+                'event_type'          => $eventType,
+                'status'              => $ord->status,
+                'customer_name'       => $ord->customer_name ?: '—',
+                'doc_type'            => $ord->doc_type,
+                'doc_number'          => $ord->doc_number,
+                'price'               => (float) ($it->price ?? $ord->total_price ?? 0),
+                'total_price'         => (float) ($ord->total_price ?? 0),
+                'vehicle_path'        => $vehiclePath,
+                'date'                => $ord->created_at ? $ord->created_at->format('d/m/Y H:i') : '—',
+                'sort_ts'             => $ord->created_at ? $ord->created_at->timestamp : 0,
+                'justification'       => $ord->display_return_justification,
+                'notes'               => $ord->notes,
+                'invoice_url'         => $ord->status === 'validated' ? route('chassis-orders.invoice', $ord->id) : null,
+                'simple_invoice_url'  => $ord->status === 'validated' ? route('chassis-orders.invoice', $ord->id) . '?simple=1' : null,
+            ];
+        }
+
+        usort($events, fn($a, $b) => $a['sort_ts'] <=> $b['sort_ts'] ?: ($a['order_id'] <=> $b['order_id']));
+
+        // 3. Linked /flux-financier entries
+        $flows = \App\Models\FinancialFlow::with('category')
+            ->where(function ($q) use ($orderIds, $cleanCh) {
+                if (!empty($orderIds)) {
+                    $q->whereIn('chassis_order_id', array_unique($orderIds));
+                }
+                $q->orWhere('designation', 'like', '%' . $cleanCh . '%')
+                  ->orWhere('reference', 'like', '%' . $cleanCh . '%');
+            })
+            ->orderBy('date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get()
+            ->map(fn($f) => [
+                'id'           => $f->id,
+                'date'         => $f->date ? $f->date->format('d/m/Y') : '—',
+                'designation'  => $f->designation,
+                'category'     => $f->category ? $f->category->name : '—',
+                'type'         => $f->type,
+                'source'       => $f->source,
+                'payment_mode' => $f->payment_mode ?: 'Espèces',
+                'amount'       => (float) $f->amount,
+                'reference'    => $f->reference,
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'chassis' => $cleanCh,
+            'stock'   => $stockInfo,
+            'events'  => $events,
+            'flows'   => $flows,
+        ]);
     }
 
     public function store(Request $request)
@@ -165,6 +334,7 @@ class ChassisOrderController extends Controller
             'customer_name' => 'nullable|string|max:191',
             'customer_phone' => 'nullable|string|max:191',
             'discount' => 'nullable|numeric|min:0',
+            'paid_amount' => 'nullable|numeric|min:0',
             'notes' => 'nullable|string',
             'items' => 'sometimes|array',
             'items.*.id' => 'sometimes|integer',
@@ -239,12 +409,66 @@ class ChassisOrderController extends Controller
                 $order->update(['total_price' => $order->items()->sum('price')]);
             }
 
+            $freshOrder = $order->fresh('items');
+
+            // Sync payment / remaining credit with CustomerDebt ("Argent dû par les clients")
+            $syncedDebt = null;
+            if ($request->has('paid_amount') && $request->paid_amount !== null && $request->paid_amount !== '') {
+                $netTotal   = max(0, round((float) $freshOrder->total_price - (float) ($freshOrder->discount ?? 0), 2));
+                $paidAmount = min($netTotal, max(0, round((float) $request->paid_amount, 2)));
+                $remaining  = max(0, round($netTotal - $paidAmount, 2));
+
+                $existingDebt = $this->findLinkedCustomerDebt($freshOrder);
+                $chassisStr   = $freshOrder->items->pluck('chassis_number')->filter()->implode(', ');
+                $orderInfo    = 'Commande ' . $freshOrder->order_number . ($chassisStr !== '' ? ' — ' . $chassisStr : '');
+
+                if ($remaining > 0) {
+                    $debtData = [
+                        'customer_name'  => $freshOrder->customer_name,
+                        'customer_phone' => $freshOrder->customer_phone,
+                        'doc_type'       => $freshOrder->doc_type,
+                        'doc_number'     => $freshOrder->doc_number,
+                        'total_amount'   => $netTotal,
+                        'paid_amount'    => $paidAmount,
+                        'order_info'     => mb_substr($orderInfo, 0, 255),
+                        'notes'          => $existingDebt ? ($existingDebt->notes ?: $freshOrder->notes) : $freshOrder->notes,
+                    ];
+
+                    if ($existingDebt) {
+                        $existingDebt->update($debtData);
+                        $syncedDebt = $existingDebt->fresh();
+                    } else {
+                        $syncedDebt = \App\Models\CustomerDebt::create(array_merge($debtData, [
+                            'user_id'  => Auth::id(),
+                            'store_id' => $freshOrder->store_id,
+                        ]));
+                    }
+                } elseif ($existingDebt) {
+                    // Client paid the full remaining balance -> mark debt as settled (0 remaining)
+                    $existingDebt->update([
+                        'customer_name'  => $freshOrder->customer_name,
+                        'customer_phone' => $freshOrder->customer_phone,
+                        'doc_type'       => $freshOrder->doc_type,
+                        'doc_number'     => $freshOrder->doc_number,
+                        'total_amount'   => $netTotal,
+                        'paid_amount'    => $netTotal,
+                        'order_info'     => mb_substr($orderInfo, 0, 255),
+                    ]);
+                    $syncedDebt = $existingDebt->fresh();
+                }
+            }
+
+            if ($freshOrder->status === 'validated' || $freshOrder->is_avoir) {
+                FinancialFlowController::syncSingleOrder($freshOrder);
+            }
+
             DB::commit();
 
             return response()->json([
                 'success' => true,
                 'message' => __('Commande mise à jour avec succès'),
-                'order' => $order->load('items'),
+                'order' => $freshOrder,
+                'debt' => $syncedDebt,
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -254,6 +478,7 @@ class ChassisOrderController extends Controller
             ], 500);
         }
     }
+
 
     public function validate_order(Request $request, $id)
     {
@@ -323,6 +548,7 @@ class ChassisOrderController extends Controller
             }
 
             $order->update(['status' => 'validated']);
+            FinancialFlowController::syncSingleOrder($order->fresh('items'));
             DB::commit();
 
             return response()->json([
@@ -340,6 +566,7 @@ class ChassisOrderController extends Controller
             ], 500);
         }
     }
+
 
     public function reject($id)
     {
@@ -379,6 +606,7 @@ class ChassisOrderController extends Controller
             }
 
             $order->update(['status' => 'rejected']);
+            FinancialFlowController::syncSingleOrder($order->fresh('items'));
 
             DB::commit();
 
@@ -396,7 +624,145 @@ class ChassisOrderController extends Controller
         }
     }
 
-    public function invoice($id)
+
+
+
+    /**
+     * Return an order's chassis back to /brands stock:
+     *  - return_type = 'return_stock' : Retour en stock simple avec justification
+     *  - return_type = 'avoir'        : Facture d'Avoir (crée AV-..., remet en stock et classe dans Factures d'Avoir)
+     */
+    public function returnToStock(Request $request, $id)
+    {
+        if (Auth::user()->type !== 'Owner'
+            && !Auth::user()->can('Validate Orders')
+            && !Auth::user()->can('Manage Orders')
+        ) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+
+        $validator = \Validator::make($request->all(), [
+            'return_type'   => 'required|in:return_stock,avoir',
+            'justification' => 'required|string|min:3|max:1000',
+            'location'      => 'nullable|in:SHOW-ROOM,DEPOT',
+        ], [
+            'justification.required' => __('Veuillez saisir une justification obligatoire.'),
+            'justification.min'      => __('La justification doit contenir au moins 3 caractères.'),
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'message' => $validator->errors()->first()], 422);
+        }
+
+        $order = ChassisOrder::with('items')->findOrFail($id);
+
+        if ($order->is_returned_to_stock) {
+            return response()->json([
+                'success' => false,
+                'message' => __('Cette facture a déjà été retournée en stock / convertie en avoir.'),
+            ], 422);
+        }
+
+        $returnType    = $request->input('return_type');
+        $justification = trim((string) $request->input('justification'));
+        $targetLoc     = $request->input('location') ?: 'SHOW-ROOM';
+        $creditNoteNum = $returnType === 'avoir' ? ('AV-' . $order->order_number) : null;
+
+        DB::beginTransaction();
+        try {
+            $restoredCount = 0;
+
+            foreach ($order->items as $item) {
+                $cleanCh = preg_replace('/[\x{00A0}\s]+/u', '', trim((string) ($item->chassis_number ?? '')));
+                if ($cleanCh === '') {
+                    continue;
+                }
+
+                // Resolve variant (existing variant_id, or match by family/model/brand name, or fallback)
+                $variant = !empty($item->variant_id) ? ProductVariant::find($item->variant_id) : null;
+                if (!$variant && !empty($item->family_name)) {
+                    $cleanFam = trim(preg_replace('/\s*\([^)]*\)\s*$/', '', $item->family_name));
+                    $variant = ProductVariant::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($cleanFam)])->first();
+                }
+                if (!$variant) {
+                    $brandName = trim((string) ($item->brand_name ?: 'Retour Stock'));
+                    $modelName = trim((string) ($item->model_name ?: 'Retour Stock'));
+                    $famName   = trim((string) ($item->family_name ?: 'Retour Stock'));
+
+                    $brand = \App\Models\Brand::whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($brandName)])->first()
+                        ?: \App\Models\Brand::create(['name' => $brandName, 'brand_img' => null]);
+
+                    $cat = \App\Models\ProductCategorie::where('brand_id', $brand->id)
+                        ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($modelName)])
+                        ->first()
+                        ?: \App\Models\ProductCategorie::create(['name' => $modelName, 'brand_id' => $brand->id]);
+
+                    $variant = ProductVariant::where('category_id', $cat->id)
+                        ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($famName)])
+                        ->first()
+                        ?: ProductVariant::create([
+                            'name'        => $famName,
+                            'category_id' => $cat->id,
+                            'price'       => (float) ($item->price ?? 0),
+                            'quantity'    => 0,
+                        ]);
+                }
+
+                $alreadyInStock = ChassisNumber::whereRaw('LOWER(REPLACE(TRIM(chassis_number), " ", "")) = ?', [mb_strtolower($cleanCh)])->exists();
+                if (!$alreadyInStock) {
+                    ChassisNumber::create([
+                        'chassis_number' => $cleanCh,
+                        'variant_id'     => $variant->id,
+                        'date'           => now()->toDateString(),
+                        'location'       => $targetLoc,
+                    ]);
+                    $restoredCount++;
+                }
+
+                $variant->syncQuantityWithChassis();
+            }
+
+            // Persist return metadata (gracefully supports DB with or without the new columns)
+            $auditTag = $returnType === 'avoir'
+                ? "[AVOIR:{$creditNoteNum}] Justification: {$justification}"
+                : "[RETOUR_STOCK] Justification: {$justification}";
+
+            $existingNotes = trim((string) ($order->notes ?? ''));
+            $order->notes  = $existingNotes !== '' ? ($existingNotes . ' | ' . $auditTag) : $auditTag;
+            $order->status = 'rejected';
+
+            if (\Illuminate\Support\Facades\Schema::hasColumn('chassis_orders', 'return_type')) {
+                $order->return_type          = $returnType;
+                $order->credit_note_number   = $creditNoteNum;
+                $order->return_justification = $justification;
+                $order->returned_at          = now();
+                $order->returned_by          = Auth::id();
+            }
+            $order->save();
+            FinancialFlowController::syncSingleOrder($order->fresh('items'));
+
+            DB::commit();
+
+            $msg = $returnType === 'avoir'
+                ? __('Facture d\'avoir :num créée avec succès ! :cnt châssis remis en stock (/brands).', ['num' => $creditNoteNum, 'cnt' => $restoredCount])
+                : __('Retour en stock enregistré avec justification ! :cnt châssis remis en stock (/brands).', ['cnt' => $restoredCount]);
+
+            return response()->json([
+                'success'            => true,
+                'message'            => $msg,
+                'credit_note_number' => $creditNoteNum,
+                'restored_count'     => $restoredCount,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json([
+                'success' => false,
+                'message' => __('Erreur lors du retour en stock : ') . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function invoice(Request $request, $id)
     {
         $order = ChassisOrder::with(['items', 'signer'])->findOrFail($id);
 
@@ -407,8 +773,9 @@ class ChassisOrderController extends Controller
             return redirect()->route('chassis-orders.index')->with('error', __('Permission denied.'));
         }
 
-        $store = \App\Models\Store::find(Auth::user()->current_store);
-        return view('chassis_orders.invoice', compact('order', 'store'));
+        $store    = \App\Models\Store::find(Auth::user()->current_store);
+        $isSimple = $request->boolean('simple');
+        return view('chassis_orders.invoice', compact('order', 'store', 'isSimple'));
     }
 
     public function downloadInvoicePdf(Request $request, $id)
@@ -422,17 +789,20 @@ class ChassisOrderController extends Controller
             return redirect()->route('chassis-orders.index')->with('error', __('Permission denied.'));
         }
 
-        $store = \App\Models\Store::find(Auth::user()->current_store);
-        $isPdf = true;
+        $store    = \App\Models\Store::find(Auth::user()->current_store);
+        $isPdf    = true;
+        $isSimple = $request->boolean('simple');
 
-        $pdf = Pdf::loadView('chassis_orders.invoice', compact('order', 'store', 'isPdf'))
+        $pdf = Pdf::loadView('chassis_orders.invoice', compact('order', 'store', 'isPdf', 'isSimple'))
             ->setPaper('a4', 'portrait')
             ->setOptions([
                 'isRemoteEnabled'      => true,
                 'isHtml5ParserEnabled' => true,
+                'defaultFont'          => 'DejaVu Sans',
             ]);
 
-        $filename = 'Facture-' . str_replace('/', '-', $order->order_number) . '.pdf';
+        $prefix   = $isSimple ? 'Facture-Client-' : 'Facture-Archive-';
+        $filename = $prefix . str_replace('/', '-', $order->order_number) . '.pdf';
 
         return $pdf->download($filename);
     }
@@ -490,6 +860,7 @@ class ChassisOrderController extends Controller
             }
         }
 
+        \App\Models\FinancialFlow::where('chassis_order_id', $order->id)->delete();
         $order->items()->delete();
         $order->delete();
 
@@ -796,7 +1167,7 @@ class ChassisOrderController extends Controller
                     $noteParts[] = 'Couleur: ' . $color;
                 }
                 if ($stockRec && $stockAction === 'keep_warn') {
-                    $noteParts[] = '⚠ ALERTE STOCK (/brands) : N° châssis encore en stock (' . ($stockRec->location ?? 'DEPOT') . ') — validation requise';
+                    $noteParts[] = 'âš  ALERTE STOCK (/brands) : N° châssis encore en stock (' . ($stockRec->location ?? 'DEPOT') . ') — validation requise';
                     $flaggedInStock++;
                 } elseif ($stockRec && $stockAction === 'remove_stock') {
                     $noteParts[] = 'Retiré automatiquement du stock (/brands) à l\'import';

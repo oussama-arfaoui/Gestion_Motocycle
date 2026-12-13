@@ -1,97 +1,232 @@
 @php
-
-$logo=\App\Models\Utility::get_file('uploads/logo/');
-$profile=\App\Models\Utility::get_file('uploads/profile/');
-$logo1=\App\Models\Utility::get_file('uploads/is_cover_image/');
-$product_img=\App\Models\Utility::get_file('uploads/product/');
-$setting = App\Models\Utility::settings();
-$company_logo = \App\Models\Utility::getValByName('company_logo');
+    $logo         = \App\Models\Utility::get_file('uploads/logo/');
+    $profile      = \App\Models\Utility::get_file('uploads/profile/');
+    $brand_logo   = rtrim(\App\Models\Utility::get_file('uploads/brand_image/'), '/');
+    $brandFallback= asset('assets/storefront/category-2.jpeg');
+    $setting      = \App\Models\Utility::settings();
+    $company_logo = \App\Models\Utility::getValByName('company_logo');
+    $fmtMad       = fn($v) => number_format((float) $v, 2, ',', ' ') . ' MAD';
 @endphp
 
 @extends('layouts.admin')
+
 @section('page-title')
-    {{ __('Dashboard') }}
+    {{ __('Tableau de bord') }}
 @endsection
 
 @section('breadcrumb')
-<li class="breadcrumb-item"><a href="{{ route('dashboard') }}">{{__('Home')}}</a></li>
+    <li class="breadcrumb-item"><a href="{{ route('dashboard') }}">{{ __('Accueil') }}</a></li>
 @endsection
-@push('script-page')
-    <script>
-        var timezone = '{{ !empty($setting['timezone']) ? $setting['timezone'] : 'Asia/Kolkata' }}';
 
-        let today = new Date(new Date().toLocaleString("en-US", {
-            timeZone: timezone
-        }));
-        var curHr = today.getHours()
-        var target = document.getElementById("greetings");
+@push('css')
+<style>
+    .dash-hero {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #334155 100%);
+        border-radius: 16px;
+        color: #fff;
+        padding: 22px 26px;
+        position: relative;
+        overflow: hidden;
+    }
+    .dash-hero::after {
+        content: '';
+        position: absolute;
+        right: -40px;
+        top: -40px;
+        width: 220px;
+        height: 220px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(255,115,0,0.28) 0%, rgba(255,115,0,0) 70%);
+        pointer-events: none;
+    }
+    .dash-hero-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+        white-space: nowrap;
+    }
+    .dash-hero-btn:hover { transform: translateY(-1px); }
+    .dash-hero-btn-orange {
+        background: linear-gradient(135deg, #ff7300 0%, #ff9500 100%);
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(255, 115, 0, 0.35);
+    }
+    .dash-hero-btn-orange:hover { color: #fff; }
+    .dash-hero-btn-glass {
+        background: rgba(255, 255, 255, 0.11);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+    .dash-hero-btn-glass:hover { background: rgba(255, 255, 255, 0.2); color: #fff; }
 
-        if (curHr < 12) {
-            target.innerHTML = "Good Morning,";
-        } else if (curHr < 17) {
-            target.innerHTML = "Good Afternoon,";
-        } else {
-            target.innerHTML = "Good Evening,";
-        }
+    /* Gradient KPI Cards (harmonized with /brands & /chassis-orders) */
+    .dash-kpi-card {
+        border-radius: 14px;
+        border: none;
+        color: #fff;
+        overflow: hidden;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        text-decoration: none;
+        display: block;
+        height: 100%;
+    }
+    .dash-kpi-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.16) !important;
+        color: #fff;
+    }
+    .dash-kpi-stock   { background: linear-gradient(135deg, #ff7300 0%, #f59e0b 100%); }
+    .dash-kpi-revenue { background: linear-gradient(135deg, #059669 0%, #10b981 100%); }
+    .dash-kpi-orders  { background: linear-gradient(135deg, #1e293b 0%, #334155 100%); }
+    .dash-kpi-finance { background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%); }
+    .dash-kpi-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        opacity: 0.9;
+    }
+    .dash-kpi-val {
+        font-size: 1.65rem;
+        font-weight: 800;
+        line-height: 1.15;
+        margin: 4px 0;
+        color: #fff !important;
+    }
+    .dash-kpi-sub {
+        font-size: 11.5px;
+        opacity: 0.92;
+    }
+    .dash-kpi-icon {
+        width: 46px;
+        height: 46px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.18);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 22px;
+        color: #fff;
+        flex-shrink: 0;
+    }
 
-    </script>
-    <script>
-        $(document).on('click', '#code-generate', function() {
-            var length = 10;
-            var result = '';
-            var characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-            var charactersLength = characters.length;
-            for (var i = 0; i < length; i++) {
-                result += characters.charAt(Math.floor(Math.random() * charactersLength));
-            }
-            $('#auto-code').val(result);
-        });
-    </script>
+    /* Secondary mini metrics bar */
+    .dash-mini-strip {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 12px 16px;
+    }
+    .dash-mini-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .dash-mini-dot {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        flex-shrink: 0;
+    }
+
+    /* Cards & Tables */
+    .dash-panel {
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+        overflow: hidden;
+    }
+    .dash-panel-header {
+        padding: 14px 18px;
+        border-bottom: 1px solid #f1f5f9;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        background: #fff;
+    }
+    .dash-panel-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .dash-brand-thumb {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        object-fit: contain;
+        padding: 3px;
+        flex-shrink: 0;
+    }
+    .dash-order-num {
+        font-family: 'SF Mono', Monaco, Consolas, monospace;
+        font-weight: 700;
+        font-size: 12px;
+        background: #f1f5f9;
+        border: 1px solid #cbd5e1;
+        color: #1e293b;
+        padding: 2px 7px;
+        border-radius: 6px;
+        display: inline-block;
+    }
+    .dash-chart-toggle .btn {
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 8px;
+    }
+</style>
 @endpush
+
 @section('content')
 @if (\Auth::user()->type == 'super admin')
 
-<!-- [ sample-page ] start -->
-
+{{-- ══════════ SUPER ADMIN DASHBOARD (PRESERVED) ══════════ --}}
 <div class="row">
     <div class="col-12">
         <div class="row">
             <div class="col-lg-4 col-6">
                 <div class="card">
                     <div class="card-body">
-                        <div class="theme-avtar bg-primary">
-                            <i class="fas fa-cube"></i>
-                        </div>
-                        <h6 class="mb-3 mt-4 ">{{ __('Total Store') }}</h6>
+                        <div class="theme-avtar bg-primary"><i class="fas fa-cube"></i></div>
+                        <h6 class="mb-3 mt-4">{{ __('Total Store') }}</h6>
                         <h3 class="mb-0">{{ $user->total_user }}</h3>
-                        {{-- <h6 class="mb-3 mt-4 ">{{ __('Paid Store') }}</h6>
-                        <h3 class="mb-0">{{ $user['total_paid_user'] }}</h3> --}}
                     </div>
                 </div>
             </div>
             <div class="col-lg-4 col-6">
                 <div class="card">
                     <div class="card-body">
-                        <div class="theme-avtar bg-warning">
-                            <i class="fas fa-cart-plus"></i>
-                        </div>
-                        <h6 class="mb-3 mt-4 ">{{ __('Total Orders') }}</h6>
+                        <div class="theme-avtar bg-warning"><i class="fas fa-cart-plus"></i></div>
+                        <h6 class="mb-3 mt-4">{{ __('Total Orders') }}</h6>
                         <h3 class="mb-0">{{ $user->total_orders }}</h3>
-
                     </div>
                 </div>
             </div>
             <div class="col-lg-4 col-6">
                 <div class="card">
                     <div class="card-body">
-                        <div class="theme-avtar bg-danger">
-                            <i class="fas fa-shopping-bag"></i>
-                        </div>
-                        <h6 class="mb-3 mt-4 ">{{ __('Total Plans') }}</h6>
+                        <div class="theme-avtar bg-danger"><i class="fas fa-shopping-bag"></i></div>
+                        <h6 class="mb-3 mt-4">{{ __('Total Plans') }}</h6>
                         <h3 class="mb-0">{{ $user['total_plan'] }}</h3>
-                        {{-- <h6 class="mb-3 mt-4 ">{{ __('Most Purchase Plan') }}</h6>
-                        <h3 class="mb-0">
-                            {{ !empty($user['most_purchese_plan']) ? $user['most_purchese_plan'] : '-' }}</h3> --}}
                     </div>
                 </div>
             </div>
@@ -99,9 +234,7 @@ $company_logo = \App\Models\Utility::getValByName('company_logo');
     </div>
     <div class="col-12">
         <div class="card">
-            <div class="card-header">
-                <h5>{{ __('Recent Orders') }}</h5>
-            </div>
+            <div class="card-header"><h5>{{ __('Recent Orders') }}</h5></div>
             <div class="card-body">
                 <div id="plan_order" data-color="primary" data-height="230"></div>
             </div>
@@ -109,830 +242,600 @@ $company_logo = \App\Models\Utility::getValByName('company_logo');
     </div>
 </div>
 
-<!-- [ sample-page ] end -->
-
 @else
-<!-- [ Main Content ] start -->
-    <!-- [ sample-page ] start -->
-    <div class="row row-gap dashboard-main-row mb-4">
-        <div class="col-xxl-6 col-12 d-xxl-flex">
-            <div class="d-flex flex-wrap w-100 row-gap">
-                <div class="col-md-9 col-sm-8 col-12">
-                    <div class="dashboard-card">
-                        <img src="{{asset(Storage::url('uploads/dashboard/layer.png'))}}" class="dashboard-card-layer" alt="layer">
-                        <div class="dashboard-card-bg">
-                            <svg width="45" height="32" viewBox="0 0 45 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                <rect width="45" height="45" rx="22.5" fill="#6FD943" fill-opacity="0.4"/>
-                                </svg>
+{{-- ══════════ STORE OWNER DEALERSHIP DASHBOARD (SYNCED WITH /brands, /chassis-orders, /flux-financier) ══════════ --}}
 
-                        </div>
+<!-- Row 1: Executive Greeting & Quick Navigation -->
+<div class="dash-hero mb-4 shadow-sm">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 position-relative" style="z-index:1;">
+        <div>
+            <div class="text-warning fw-bold text-uppercase" style="font-size:11px;letter-spacing:1px;">
+                <span id="greetings">{{ __('Bonjour') }},</span> {{ Auth::user()->name }}
+            </div>
+            <h3 class="text-white fw-bold mb-1 mt-1">{{ $store_id->name ?? config('app.name') }} — {{ __('Vue Globale en Temps Réel') }}</h3>
+            <p class="mb-0" style="color:#cbd5e1;font-size:13px;">
+                {{ __('Synchronisé en direct avec le Stock (/brands), les Commandes & Factures (/chassis-orders) et la Trésorerie (/flux-financier).') }}
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{{ route('pos.index') }}" class="dash-hero-btn dash-hero-btn-orange">
+                <i class="ti ti-device-desktop-analytics"></i>{{ __('Nouvelle Vente (POS)') }}
+            </a>
+            <a href="{{ route('chassis-orders.index') }}" class="dash-hero-btn dash-hero-btn-glass">
+                <i class="ti ti-file-invoice"></i>{{ __('Commandes') }}
+                @if($dashboardData['orders_pending'] > 0)
+                    <span class="badge bg-warning text-dark ms-1">{{ $dashboardData['orders_pending'] }}</span>
+                @endif
+            </a>
+            <a href="{{ route('brands.index') }}" class="dash-hero-btn dash-hero-btn-glass">
+                <i class="ti ti-motorbike"></i>{{ __('Stock & Marques') }}
+            </a>
+            <a href="{{ route('flux-financier.index') }}" class="dash-hero-btn dash-hero-btn-glass">
+                <i class="ti ti-cash"></i>{{ __('Flux Financier') }}
+            </a>
+            @if(!empty($store_id['store_url']))
+            <a href="{{ $store_id['store_url'] }}" target="_blank" class="dash-hero-btn dash-hero-btn-glass">
+                <i class="ti ti-world"></i>{{ __('Vitrine') }}
+            </a>
+            @endif
+        </div>
+    </div>
+</div>
 
-                        <div class="card-inner">
-                            <div class="card-content">
-                                <p>{{__('Have a nice day! Did you know that you can quickly add your favorite product or category to the store?')}}</p>
-                                <div class="btn-group dashboard-btn-wrp mt-4">
-                                    <button class="btn dashboard-card-btn d-flex align-items-center  btn-primary dropdown-toggle" type="button" data-bs-toggle="dropdown"
-                                        aria-haspopup="true" aria-expanded="false">
-                                        {{ __('Quick add') }}</button>
-                                    <div class="dropdown-menu">
-                                        @can('Create Products')
-                                            <a class="dropdown-item" href="{{ route('product.create') }}" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('Add New Product') }}">{{ __('Add new product') }}</a>
-                                        @endcan
-                                        @can('Create Product Tax')
-                                            <a href="#" data-size="md" data-url="{{ route('product_tax.create') }}" data-ajax-popup="true" data-title="{{ __('Create New Product Tax') }}" class="dropdown-item" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('Add New Product Tax') }}">
-                                                <span>{{ __('Add new product tax') }}</span>
-                                            </a>
-                                        @endcan
-                                        @can('Create Product category')
-                                            <a href="#" data-size="md" data-url="{{ route('product_categorie.create') }}" data-ajax-popup="true" data-title="{{ __('Create New Product Category') }}" class="dropdown-item" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('Add New Product Category') }}">
-                                                <span>{{ __('Add new product category') }}</span>
-                                            </a>
-                                        @endcan
-                                        @can('Create Product Coupan')
-                                            <a href="#" data-size="md" data-url="{{ route('product-coupon.create') }}" data-ajax-popup="true" data-title="{{ __('Create New Product Coupon') }}" class="dropdown-item" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('Add New Product Coupon') }}">
-                                                <span>{{ __('Add new product coupon') }}</span>
-                                            </a>
-                                        @endcan
-                                    </div>
-                                    <a href="#" id="socialShareButton" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('Share Link') }}"
-                                    class="socialShareButton btn btn-sm btn-primary share-btn d-flex align-items-center justify-content-center">
-                                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                        <g clip-path="url(#clip0_2_144)">
-                                        <path d="M12.6289 2.60012C12.6289 3.58736 11.8286 4.38769 10.8414 4.38769C9.85415 4.38769 9.05392 3.58736 9.05392 2.60012C9.05392 1.61298 9.85415 0.812653 10.8414 0.812653C11.8286 0.812653 12.6289 1.61298 12.6289 2.60012Z" fill="white"/>
-                                        <path d="M10.8416 4.80003C9.62825 4.80003 8.64162 3.81329 8.64162 2.59996C8.64162 1.38673 9.62825 0.399994 10.8416 0.399994C12.0549 0.399994 13.0415 1.38673 13.0415 2.59996C13.0415 3.81329 12.0549 4.80003 10.8416 4.80003ZM10.8416 1.22499C10.0832 1.22499 9.46662 1.84213 9.46662 2.59996C9.46662 3.35789 10.0832 3.97503 10.8416 3.97503C11.6 3.97503 12.2165 3.35789 12.2165 2.59996C12.2165 1.84213 11.6 1.22499 10.8416 1.22499Z" fill="white"/>
-                                        <path d="M12.6289 11.4C12.6289 12.3872 11.8286 13.1875 10.8414 13.1875C9.85415 13.1875 9.05392 12.3872 9.05392 11.4C9.05392 10.4128 9.85415 9.61246 10.8414 9.61246C11.8286 9.61246 12.6289 10.4128 12.6289 11.4Z" fill="white"/>
-                                        <path d="M10.8416 13.5998C9.62825 13.5998 8.64162 12.6131 8.64162 11.3998C8.64162 10.1865 9.62825 9.19977 10.8416 9.19977C12.0549 9.19977 13.0415 10.1865 13.0415 11.3998C13.0415 12.6131 12.0549 13.5998 10.8416 13.5998ZM10.8416 10.0248C10.0832 10.0248 9.46662 10.6419 9.46662 11.3998C9.46662 12.1577 10.0832 12.7748 10.8416 12.7748C11.6 12.7748 12.2165 12.1577 12.2165 11.3998C12.2165 10.6419 11.6 10.0248 10.8416 10.0248Z" fill="white"/>
-                                        <path d="M4.92893 7.00081C4.92893 7.98806 4.12861 8.78828 3.14137 8.78828C2.15423 8.78828 1.3539 7.98806 1.3539 7.00081C1.3539 6.01357 2.15423 5.21335 3.14137 5.21335C4.12861 5.21335 4.92893 6.01357 4.92893 7.00081Z" fill="white"/>
-                                        <path d="M3.14132 9.20074C1.92809 9.20074 0.941352 8.21411 0.941352 7.00078C0.941352 5.78745 1.92809 4.80081 3.14132 4.80081C4.35465 4.80081 5.34139 5.78745 5.34139 7.00078C5.34139 8.21411 4.35465 9.20074 3.14132 9.20074ZM3.14132 5.62581C2.38289 5.62581 1.76635 6.24285 1.76635 7.00078C1.76635 7.75871 2.38289 8.37574 3.14132 8.37574C3.89985 8.37574 4.51639 7.75871 4.51639 7.00078C4.51639 6.24285 3.89985 5.62581 3.14132 5.62581Z" fill="white"/>
-                                        <path d="M4.43993 6.73615C4.24849 6.73615 4.06258 6.63655 3.96137 6.4584C3.81121 6.19495 3.90366 5.85888 4.16712 5.70812L9.27049 2.79867C9.53395 2.64741 9.87001 2.73986 10.0208 3.00432C10.1709 3.26777 10.0785 3.60383 9.81502 3.75459L4.71154 6.66404C4.62574 6.71299 4.53228 6.73615 4.43993 6.73615Z" fill="white"/>
-                                        <path d="M9.54316 11.2741C9.45071 11.2741 9.35726 11.2509 9.27145 11.202L4.16797 8.29251C3.90452 8.14235 3.81217 7.80629 3.96233 7.54223C4.11188 7.27828 4.44845 7.18532 4.7125 7.33659L9.81598 10.246C10.0794 10.3962 10.1718 10.7323 10.0216 10.9963C9.91991 11.1745 9.734 11.2741 9.54316 11.2741Z" fill="white"/>
-                                        </g>
-                                        <defs>
-                                        <clipPath id="clip0_2_144">
-                                        <rect width="13.2" height="13.2" fill="white" transform="translate(0.4 0.399994)"/>
-                                        </clipPath>
-                                        </defs>
-                                        </svg>
-
-                                </a>
-                                <div id="sharingButtonsContainer" class="sharingButtonsContainer"
-                                    style="display: none;">
-                                    <div class="Demo1 d-flex align-items-center justify-content-center hidden"></div>
-                                </div>
-                                </div>
-                                <div class="mt-3">
-                                    <a href="{{ $store_id['store_url'] }}" target="_blank"
-                                        style="display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(90deg, #FF7A00, #FF9A00); color: white; font-weight: 700; padding: 10px 22px; border-radius: 30px; text-decoration: none; box-shadow: 0 4px 14px rgba(255,122,0,0.4); font-size: 0.95rem; transition: all 0.3s;">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                                            <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zm7.5-6.923c-.67.204-1.335.82-1.887 1.855A7.97 7.97 0 0 0 5.145 4H7.5V1.077zM4.09 4a9.267 9.267 0 0 1 .64-1.539 6.7 6.7 0 0 1 .597-.933A7.025 7.025 0 0 0 2.255 4H4.09zm-.582 3.5c.03-.877.138-1.718.312-2.5H1.674a6.958 6.958 0 0 0-.656 2.5h2.49zM4.847 5a12.5 12.5 0 0 0-.338 2.5H7.5V5H4.847zM8.5 5v2.5h2.99a12.495 12.495 0 0 0-.337-2.5H8.5zM4.51 8.5a12.5 12.5 0 0 0 .337 2.5H7.5V8.5H4.51zm3.99 0V11h2.653c.187-.765.306-1.608.338-2.5H8.5zM5.145 12c.138.386.295.744.468 1.068.552 1.035 1.218 1.65 1.887 1.855V12H5.145zm.182 2.472a6.696 6.696 0 0 1-.597-.933A9.268 9.268 0 0 1 4.09 12H2.255a7.024 7.024 0 0 0 3.072 2.472zM3.82 11a13.652 13.652 0 0 1-.312-2.5h-2.49c.062.89.291 1.733.656 2.5H3.82zm6.853 3.472A7.024 7.024 0 0 0 13.745 12H11.91a9.27 9.27 0 0 1-.64 1.539 6.688 6.688 0 0 1-.597.933zM8.5 12v2.923c.67-.204 1.335-.82 1.887-1.855.173-.324.33-.682.468-1.068H8.5zm3.68-1h2.146c.365-.767.594-1.61.656-2.5h-2.49a13.65 13.65 0 0 1-.312 2.5zm2.802-3.5a6.959 6.959 0 0 0-.656-2.5H11.72c.174.782.282 1.623.312 2.5h2.49zM11.27 2.461c.247.464.462.98.64 1.539h1.835a7.024 7.024 0 0 0-3.072-2.472c.218.284.418.598.597.933zM10.855 4a7.966 7.966 0 0 0-.468-1.068C9.835 1.897 9.17 1.282 8.5 1.077V4h2.355z"/>
-                                        </svg>
-                                        {{ __('Visiter le Store') }}
-                                    </a>
-                                </div>
-                            </div>
-                            <div class="card-icon  d-flex align-items-center justify-content-center">
-                                <svg width="50" height="50" viewBox="0 0 50 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M49.9531 16.8094L47.125 5.49062C46.7781 4.1 45.5281 3.125 44.0938 3.125H5.90938C4.475 3.125 3.225 4.1 2.875 5.49062L0.046875 16.8094C0.015625 16.9313 0 17.0594 0 17.1875C0 21.4937 3.32813 25 7.42188 25C9.8 25 11.9219 23.8156 13.2812 21.9781C14.6406 23.8156 16.7625 25 19.1406 25C21.5187 25 23.6406 23.8156 25 21.9781C26.3594 23.8156 28.4781 25 30.8594 25C33.2406 25 35.3594 23.8156 36.7188 21.9781C38.0781 23.8156 40.1969 25 42.5781 25C46.6719 25 50 21.4937 50 17.1875C50 17.0594 49.9844 16.9313 49.9531 16.8094Z" fill="#6FD943"/>
-                                    <path d="M42.5781 28.125C40.45 28.125 38.4281 27.475 36.7188 26.2875C33.3 28.6656 28.4188 28.6656 25 26.2875C21.5812 28.6656 16.7 28.6656 13.2812 26.2875C11.5719 27.475 9.55 28.125 7.42188 28.125C5.8875 28.125 4.44062 27.7656 3.125 27.1531V43.75C3.125 45.475 4.525 46.875 6.25 46.875H18.75V34.375H31.25V46.875H43.75C45.475 46.875 46.875 45.475 46.875 43.75V27.1531C45.5594 27.7656 44.1125 28.125 42.5781 28.125Z" fill="#6FD943" fill-opacity="0.4"/>
-                                    </svg>
-                            </div>
-                        </div>
+<!-- Row 2: 4 Primary Gradient KPI Cards -->
+<div class="row g-3 mb-3">
+    <div class="col-xl-3 col-md-6">
+        <a href="{{ route('brands.index') }}" class="card dash-kpi-card dash-kpi-stock shadow-sm">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="dash-kpi-label">{{ __('Stock Total Moto') }}</div>
+                    <div class="dash-kpi-val">{{ number_format($dashboardData['stock_total'], 0, ',', ' ') }}</div>
+                    <div class="dash-kpi-sub">
+                        Show-Room: <strong>{{ $dashboardData['stock_showroom'] }}</strong> • Dépôt: <strong>{{ $dashboardData['stock_depot'] }}</strong>
                     </div>
                 </div>
-                <div class="col-md-3 col-sm-4 col-12">
-                    <div class="card qr-card  h-100 mb-0">
-                        <div class="qr-card-inner">
-                            <div class="qr-card-image">
-                                {!! QrCode::size(220)->generate($store_id['store_url']) !!}
-                            </div>
-                            <div class="qr-card-content">
-                                <a href="#!" class="btn w-100 cp_link d-flex align-items-center justify-content-between" data-link="{{  $store_id['store_url'] }}" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ __('Click to copy Store link') }}" style="padding-left: 10px; padding-right: 10px; background: linear-gradient(90deg, #FF7A00, #FF9A00); color: white; border: none; font-weight: 700; box-shadow: 0 4px 12px rgba(255,122,0,0.35);">
-                                    <span>{{ __('Lien du Store') }}</span>
-                                    <div class="qr-btn-icon d-flex align-items-center justify-content-center" style="background: rgba(255,255,255,0.25); border-radius: 6px; padding: 4px 8px;">
-                                        <i data-feather="copy"></i>
-                                    </div>
-                                </a>
-                                <small class="d-block mt-2 text-center" style="font-size: 10px; word-break: break-all; color: #FF7A00; font-weight: 600;">{{ $store_id['store_url'] }}</small>
-                            </div>
-                        </div>
+                <div class="dash-kpi-icon"><i class="ti ti-motorbike"></i></div>
+            </div>
+        </a>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <a href="{{ route('chassis-orders.index') }}" class="card dash-kpi-card dash-kpi-revenue shadow-sm">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="dash-kpi-label">{{ __("Chiffre d'Affaires Validé") }}</div>
+                    <div class="dash-kpi-val" style="font-size:1.35rem;">{{ $fmtMad($dashboardData['revenue_validated']) }}</div>
+                    <div class="dash-kpi-sub">
+                        {{ __('Ce mois:') }} <strong>{{ $fmtMad($dashboardData['revenue_month']) }}</strong> ({{ $dashboardData['sales_month_count'] }})
                     </div>
+                </div>
+                <div class="dash-kpi-icon"><i class="ti ti-chart-line"></i></div>
+            </div>
+        </a>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <a href="{{ route('chassis-orders.index') }}" class="card dash-kpi-card dash-kpi-orders shadow-sm">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="dash-kpi-label">{{ __('Commandes (/chassis-orders)') }}</div>
+                    <div class="dash-kpi-val">{{ number_format($dashboardData['orders_normal'], 0, ',', ' ') }}</div>
+                    <div class="dash-kpi-sub">
+                        {{ __('Validées:') }} <strong>{{ $dashboardData['orders_validated'] }}</strong> •
+                        {{ __('En attente:') }} <strong class="text-warning">{{ $dashboardData['orders_pending'] }}</strong> •
+                        {{ __('Avoirs:') }} <strong>{{ $dashboardData['orders_avoir'] }}</strong>
+                    </div>
+                </div>
+                <div class="dash-kpi-icon"><i class="ti ti-file-invoice"></i></div>
+            </div>
+        </a>
+    </div>
+    <div class="col-xl-3 col-md-6">
+        <a href="{{ route('flux-financier.index') }}" class="card dash-kpi-card dash-kpi-finance shadow-sm">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
+                <div>
+                    <div class="dash-kpi-label">{{ __('Crédits Clients & Avoirs') }}</div>
+                    <div class="dash-kpi-val" style="font-size:1.35rem;">{{ $fmtMad($dashboardData['client_debt_total']) }}</div>
+                    <div class="dash-kpi-sub">
+                        {{ $dashboardData['client_debt_count'] }} {{ __('client(s) avec reste dû') }} • {{ __('Avoirs:') }} {{ $dashboardData['orders_avoir'] }}
+                    </div>
+                </div>
+                <div class="dash-kpi-icon"><i class="ti ti-wallet"></i></div>
+            </div>
+        </a>
+    </div>
+</div>
+
+<!-- Secondary Live Strip: Catalogue Hierarchy + Treasury Balances -->
+<div class="dash-mini-strip mb-4 shadow-sm">
+    <div class="row g-3 align-items-center">
+        <div class="col-lg-2 col-md-4 col-6">
+            <div class="dash-mini-item">
+                <div class="dash-mini-dot bg-warning-subtle text-warning"><i class="ti ti-award"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">{{ __('Catalogue (/brands)') }}</div>
+                    <div class="fw-bold text-dark" style="font-size:13px;">{{ $dashboardData['total_brands'] }} M • {{ $dashboardData['total_models'] }} Mod • {{ $dashboardData['total_families'] }} Fam</div>
                 </div>
             </div>
         </div>
-        <div class="col-xxl-6 col-12">
-            <div class="row row-gap d-flex dashboard-card-wrp h-100">
-                <div class="col-md-4 col-sm-6 col-12 d-flex flex-wrap">
-                    <div class="dashboard-project-card">
-                        <div class="card-inner d-flex justify-content-between">
-                            <div class="project-card-bg">
-                                <svg width="165" height="45" viewBox="0 0 165 45" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M35.9138 6.63813C16.1729 6.7191 0 28.3567 0 28.3567V45H165V16.1529C165 16.1529 156.301 1.60222 143.655 1.26019C132.177 0.949749 132.069 11.8732 120.616 12.4297C107.214 13.081 106.242 -0.579603 92.8337 0.019128C75.4144 0.796974 88.5697 21.7871 71.4887 24.013C54.0891 26.2804 53.7049 6.56516 35.9138 6.63813Z" fill="url(#paint0_linear_2_52)" fill-opacity="0.3"/>
-                                    <path fill-rule="evenodd" clip-rule="evenodd" d="M100.04 2.8398C98.0386 1.76323 95.7571 1.12153 92.7802 1.25332C90.8119 1.34045 89.3351 1.70574 88.1892 2.25881C87.0335 2.81663 86.1523 3.59567 85.465 4.56586C84.0719 6.53241 83.5655 9.14032 83.0551 11.9195C83.0435 11.9828 83.0319 12.0462 83.0202 12.1097C82.5303 14.7806 82.0156 17.5867 80.57 19.8673C79.0653 22.2412 76.4944 24.1318 71.8382 24.7334C67.1691 25.3366 63.5984 24.462 60.6706 22.8553C57.8092 21.285 55.5268 18.9962 53.324 16.7437C53.2287 16.6463 53.1336 16.5489 53.0385 16.4516C50.8987 14.2616 48.8005 12.1142 46.2367 10.4836C43.5933 8.80235 40.5283 7.71912 36.4975 7.73551C31.9321 7.75407 27.4926 9.0098 23.3509 10.9612C19.214 12.9102 15.4534 15.5166 12.2684 18.1449C9.08742 20.7698 6.5052 23.3959 4.71719 25.3677C3.82382 26.3529 3.13026 27.1731 2.66085 27.7459C2.42618 28.0323 2.24762 28.2567 2.12822 28.4089C2.06852 28.485 2.02362 28.543 1.99389 28.5817L1.96074 28.625L1.95279 28.6355L1.95063 28.6384C1.71648 28.9489 1.11069 29.0858 0.597554 28.9441C0.0844186 28.8024 -0.141742 28.4357 0.0924105 28.1251L1.02152 28.3817C0.0924104 28.1251 0.0921933 28.1254 0.0924105 28.1251L0.0960972 28.1203L0.105612 28.1077L0.141983 28.0602C0.17389 28.0187 0.221058 27.9578 0.283107 27.8787C0.407199 27.7205 0.590843 27.4897 0.831002 27.1967C1.31126 26.6106 2.01788 25.7751 2.92658 24.773C4.74271 22.7701 7.37218 20.095 10.6214 17.4138C13.8666 14.7358 17.7548 12.0311 22.0962 9.98567C26.4327 7.94253 31.3009 6.5204 36.4837 6.49933C41.2383 6.48 44.8099 7.78284 47.7164 9.63141C50.4458 11.3674 52.6527 13.627 54.7528 15.7774C54.8627 15.8899 54.9723 16.0022 55.0817 16.114C57.3181 18.4008 59.4508 20.5171 62.0426 21.9395C64.5681 23.3254 67.4889 24.0312 71.4118 23.5244C75.1904 23.0362 77.3216 21.5407 78.6629 19.4245C80.0132 17.2943 80.5035 14.6237 81.0073 11.8796L81.0251 11.7829C81.5257 9.05669 82.0512 6.24783 83.5877 4.07874C84.3652 2.98112 85.4233 2.01264 86.9157 1.2923C88.4181 0.567189 90.2986 0.123664 92.6312 0.020405C96.2754 -0.140915 99.0798 0.669418 101.397 1.91584C103.649 3.12738 105.482 4.77507 107.224 6.34073L107.274 6.38644C109.067 7.99774 110.77 9.51997 112.812 10.6128C114.81 11.6823 117.088 12.3151 120.063 12.1717C125.092 11.9295 127.686 9.47471 130.595 6.72161L130.651 6.66855C133.446 4.02401 136.604 1.06451 142.943 1.23446C146.388 1.32683 149.482 2.37547 152.14 3.81025C154.803 5.24712 157.107 7.11322 158.989 8.94135C160.874 10.7733 162.359 12.5905 163.372 13.9476C163.879 14.6269 164.269 15.1927 164.532 15.5898C164.664 15.7884 164.765 15.9449 164.833 16.0524C164.867 16.1062 164.893 16.1477 164.91 16.1761L164.93 16.2089L164.936 16.2176L164.937 16.2201C164.937 16.2204 164.938 16.2213 163.978 16.4332L164.938 16.2213C165.131 16.542 164.858 16.8968 164.329 17.0139C163.799 17.1309 163.212 16.9658 163.019 16.6451M163.019 16.6451L163.014 16.6369L162.997 16.6085C162.981 16.5831 162.957 16.5445 162.925 16.4939C162.861 16.3926 162.765 16.2427 162.637 16.0511C162.383 15.6677 162.004 15.1179 161.51 14.4564C160.522 13.1318 159.078 11.3665 157.255 9.59499C155.428 7.81967 153.242 6.06137 150.781 4.73287C148.316 3.40227 145.653 2.54453 142.853 2.46946C137.855 2.33547 135.292 4.57148 132.372 7.33466C132.285 7.41722 132.197 7.50028 132.109 7.58372C129.391 10.1616 126.279 13.1124 120.225 13.4041C116.582 13.5796 113.777 12.7796 111.459 11.5389C109.199 10.3293 107.361 8.67733 105.613 7.10679L105.58 7.0769C103.787 5.46541 102.084 3.93947 100.04 2.8398" fill="#FF4F79"/>
-                                    <defs>
-                                    <linearGradient id="paint0_linear_2_52" x1="83" y1="-1.21666e-06" x2="86" y2="34.5" gradientUnits="userSpaceOnUse">
-                                    <stop stop-color="#FF4F79" stop-opacity="0.16"/>
-                                    <stop offset="1" stop-color="#FFEBF0"/>
-                                    </linearGradient>
-                                    </defs>
-                                    </svg>
-                            </div>
-                            <div class="card-content">
-                                <div class="card-top-content d-flex align-items-center ">
-                                    <div class="theme-avtar bg-white">
-                                        <svg width="30" height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <path d="M13.1 13.9375C13.4107 14.0675 13.7329 14.168 14.0625 14.2375V26.1375C13.8604 26.0854 13.6637 26.0142 13.475 25.925L5.975 22.5875C5.31279 22.2927 4.7502 21.8123 4.35531 21.2045C3.96043 20.5966 3.75018 19.8873 3.75 19.1625V10.8375C3.75099 10.5036 3.79725 10.1714 3.8875 9.84999L13.1 13.9375ZM18.525 11.15L8.3375 6.36249L5.975 7.41249C5.54893 7.59977 5.16278 7.86711 4.8375 8.19999L13.85 12.2125C14.2121 12.3732 14.6038 12.4562 15 12.4562C15.3962 12.4562 15.7879 12.3732 16.15 12.2125L18.525 11.15ZM25.1625 8.19999C24.8372 7.86711 24.4511 7.59977 24.025 7.41249L16.525 4.07499C16.0457 3.85869 15.5259 3.74683 15 3.74683C14.4741 3.74683 13.9543 3.85869 13.475 4.07499L10.6125 5.34999L20.8 10.1375L25.1625 8.19999ZM26.1125 9.84999L21.725 11.8V14.8625C21.725 15.1111 21.6262 15.3496 21.4504 15.5254C21.2746 15.7012 21.0361 15.8 20.7875 15.8C20.5389 15.8 20.3004 15.7012 20.1246 15.5254C19.9488 15.3496 19.85 15.1111 19.85 14.8625V12.625L16.9 13.9375C16.5873 14.0619 16.2655 14.1622 15.9375 14.2375V26.1375C16.1396 26.0854 16.3363 26.0142 16.525 25.925L24.025 22.5875C24.6872 22.2927 25.2498 21.8123 25.6447 21.2045C26.0396 20.5966 26.2498 19.8873 26.25 19.1625V10.8375C26.249 10.5036 26.2028 10.1714 26.1125 9.84999Z" fill="#FF3A6E"/>
-                                            </svg>
-                                    </div>
-                                    <a href="{{ route('product.index')}}"> <h3 class="mb-0">{{ __('Total Products') }}</h3></a>
-                                </div>
-                                <div class="card-bottom-content">
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        {{-- <span class="f-30 f-w-600">{{ $newproduct }}</span> --}}
-                                        <h2 class="mb-0">{{ $newproduct }}</h3>
-                                    </div>
-                                </div>
-                            </div>
-
-                        </div>
-                    </div>
+        <div class="col-lg-2 col-md-4 col-6">
+            <div class="dash-mini-item">
+                <div class="dash-mini-dot bg-success-subtle text-success"><i class="ti ti-calendar-event"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">{{ __("Ventes Aujourd'hui") }}</div>
+                    <div class="fw-bold text-success" style="font-size:13px;">{{ $fmtMad($dashboardData['revenue_today']) }} ({{ $dashboardData['sales_today_count'] }})</div>
                 </div>
-                <div class="col-md-4 col-sm-6 col-12 d-flex flex-wrap">
-
-                    <div class="dashboard-project-card">
-                        <div class="card-inner d-flex justify-content-between">
-                            <div class="project-card-bg">
-                                <svg width="165" height="45" viewBox="0 0 165 45" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M35.9138 6.63813C16.1729 6.7191 0 28.3567 0 28.3567V45H165V16.1529C165 16.1529 156.301 1.60222 143.655 1.26019C132.177 0.949749 132.069 11.8732 120.616 12.4297C107.214 13.081 106.242 -0.579603 92.8337 0.019128C75.4144 0.796974 88.5697 21.7871 71.4887 24.013C54.0891 26.2804 53.7049 6.56516 35.9138 6.63813Z" fill="url(#paint0_linear_2_435)" fill-opacity="0.3"/>
-                                    <path fill-rule="evenodd" clip-rule="evenodd" d="M100.04 2.8398C98.0386 1.76323 95.7571 1.12153 92.7802 1.25332C90.8119 1.34045 89.3351 1.70574 88.1892 2.25881C87.0335 2.81663 86.1523 3.59567 85.465 4.56586C84.0719 6.53241 83.5655 9.14032 83.0551 11.9195C83.0435 11.9828 83.0319 12.0462 83.0202 12.1097C82.5303 14.7806 82.0156 17.5867 80.57 19.8673C79.0653 22.2412 76.4944 24.1318 71.8382 24.7334C67.1691 25.3366 63.5984 24.462 60.6706 22.8553C57.8092 21.285 55.5268 18.9962 53.324 16.7437C53.2287 16.6463 53.1336 16.5489 53.0385 16.4516C50.8987 14.2616 48.8005 12.1142 46.2367 10.4836C43.5933 8.80235 40.5283 7.71912 36.4975 7.73551C31.9321 7.75407 27.4926 9.0098 23.3509 10.9612C19.214 12.9102 15.4534 15.5166 12.2684 18.1449C9.08742 20.7698 6.5052 23.3959 4.71719 25.3677C3.82382 26.3529 3.13026 27.1731 2.66085 27.7459C2.42618 28.0323 2.24762 28.2567 2.12822 28.4089C2.06852 28.485 2.02362 28.543 1.99389 28.5817L1.96074 28.625L1.95279 28.6355L1.95063 28.6384C1.71648 28.9489 1.11069 29.0858 0.597554 28.9441C0.0844186 28.8024 -0.141742 28.4357 0.0924105 28.1251L1.02152 28.3817C0.0924104 28.1251 0.0921933 28.1254 0.0924105 28.1251L0.0960972 28.1203L0.105612 28.1077L0.141983 28.0602C0.17389 28.0187 0.221058 27.9578 0.283107 27.8787C0.407199 27.7205 0.590843 27.4897 0.831002 27.1967C1.31126 26.6106 2.01788 25.7751 2.92658 24.773C4.74271 22.7701 7.37218 20.095 10.6214 17.4138C13.8666 14.7358 17.7548 12.0311 22.0962 9.98567C26.4327 7.94253 31.3009 6.5204 36.4837 6.49933C41.2383 6.48 44.8099 7.78284 47.7164 9.63141C50.4458 11.3674 52.6527 13.627 54.7528 15.7774C54.8627 15.8899 54.9723 16.0022 55.0817 16.114C57.3181 18.4008 59.4508 20.5171 62.0426 21.9395C64.5681 23.3254 67.4889 24.0312 71.4118 23.5244C75.1904 23.0362 77.3216 21.5407 78.6629 19.4245C80.0132 17.2943 80.5035 14.6237 81.0073 11.8796L81.0251 11.7829C81.5257 9.05669 82.0512 6.24783 83.5877 4.07874C84.3652 2.98112 85.4233 2.01264 86.9157 1.2923C88.4181 0.567189 90.2986 0.123664 92.6312 0.020405C96.2754 -0.140915 99.0798 0.669418 101.397 1.91584C103.649 3.12738 105.482 4.77507 107.224 6.34073L107.274 6.38644C109.067 7.99774 110.77 9.51997 112.812 10.6128C114.81 11.6823 117.088 12.3151 120.063 12.1717C125.092 11.9295 127.686 9.47471 130.595 6.72161L130.651 6.66855C133.446 4.02401 136.604 1.06451 142.943 1.23446C146.388 1.32683 149.482 2.37547 152.14 3.81025C154.803 5.24712 157.107 7.11322 158.989 8.94135C160.874 10.7733 162.359 12.5905 163.372 13.9476C163.879 14.6269 164.269 15.1927 164.532 15.5898C164.664 15.7884 164.765 15.9449 164.833 16.0524C164.867 16.1062 164.893 16.1477 164.91 16.1761L164.93 16.2089L164.936 16.2176L164.937 16.2201C164.937 16.2204 164.938 16.2213 163.978 16.4332L164.938 16.2213C165.131 16.542 164.858 16.8968 164.329 17.0139C163.799 17.1309 163.212 16.9658 163.019 16.6451M163.019 16.6451L163.014 16.6369L162.997 16.6085C162.981 16.5831 162.957 16.5445 162.925 16.4939C162.861 16.3926 162.765 16.2427 162.637 16.0511C162.383 15.6677 162.004 15.1179 161.51 14.4564C160.522 13.1318 159.078 11.3665 157.255 9.59499C155.428 7.81967 153.242 6.06137 150.781 4.73287C148.316 3.40227 145.653 2.54453 142.853 2.46946C137.855 2.33547 135.292 4.57148 132.372 7.33466C132.285 7.41722 132.197 7.50028 132.109 7.58372C129.391 10.1616 126.279 13.1124 120.225 13.4041C116.582 13.5796 113.777 12.7796 111.459 11.5389C109.199 10.3293 107.361 8.67733 105.613 7.10679L105.58 7.0769C103.787 5.46541 102.084 3.93947 100.04 2.8398" fill="#0CAF60"/>
-                                    <defs>
-                                    <linearGradient id="paint0_linear_2_435" x1="83" y1="-1.21666e-06" x2="86" y2="34.5" gradientUnits="userSpaceOnUse">
-                                    <stop stop-color="#0CAF60" stop-opacity="0.16"/>
-                                    <stop offset="1" stop-color="#E2F4EB"/>
-                                    </linearGradient>
-                                    </defs>
-                                    </svg>
-
-                            </div>
-                            <div class="card-content">
-                                <div class="card-top-content d-flex align-items-center ">
-                                    <div class="theme-avtar bg-white">
-                                        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <path fill-rule="evenodd" clip-rule="evenodd" d="M8.9423 1.625C7.56473 1.625 6.44798 2.71631 6.44798 4.0625V5.6875H5.46568C4.17971 5.6875 3.10452 6.64289 2.9826 7.8939L1.63646 21.7064C1.49699 23.1374 2.64854 24.375 4.11954 24.375H8.39345C7.52666 23.6254 7.07105 22.4477 7.34737 21.2325L9.19498 13.1075C9.53315 11.6205 10.8828 10.5625 12.4416 10.5625H16.4253C16.5613 10.5625 16.6954 10.5705 16.8272 10.586L16.5648 7.8939C16.4429 6.64289 15.3677 5.6875 14.0818 5.6875H13.0995V4.0625C13.0995 2.71631 11.9828 1.625 10.6052 1.625H8.9423ZM11.4366 5.6875V4.0625C11.4366 3.61377 11.0644 3.25 10.6052 3.25H8.9423C8.48307 3.25 8.11086 3.61377 8.11086 4.0625V5.6875H11.4366Z" fill="#0CAF60"/>
-                                            <path fill-rule="evenodd" clip-rule="evenodd" d="M13.0995 13.8125C13.0995 12.4663 14.2162 11.375 15.5938 11.375H17.2567C18.6343 11.375 19.751 12.4663 19.751 13.8125V14.625H20.8821C22.0711 14.625 23.0948 15.4451 23.328 16.5845L24.3257 21.4594C24.6344 22.9678 23.4539 24.375 21.8798 24.375H10.9707C9.39665 24.375 8.21617 22.9677 8.52484 21.4595L9.52259 16.5845C9.75577 15.4451 10.7794 14.625 11.9685 14.625H13.0995V13.8125ZM18.0881 13.8125V14.625H14.7624V13.8125C14.7624 13.3638 15.1346 13 15.5938 13H17.2567C17.7159 13 18.0881 13.3638 18.0881 13.8125Z" fill="#0CAF60"/>
-                                            </svg>
-
-                                    </div>
-                                    <a href="{{ route('orders.index')}}"> <h3 class="mb-0">{{ __('Total Sales') }}</h3></a>
-                                </div>
-                                <div class="card-bottom-content">
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <h2 class="mb-0">{{ \App\Models\Utility::priceFormat($totle_sale) }}</h2>
-
-                                    </div>
-                                </div>
-                            </div>
-
-                        </div>
-                    </div>
+            </div>
+        </div>
+        <div class="col-lg-2 col-md-4 col-6">
+            <div class="dash-mini-item">
+                <div class="dash-mini-dot bg-success-subtle text-success"><i class="ti ti-cash"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">{{ __('Caisse (Espèces)') }}</div>
+                    <div class="fw-bold text-dark" style="font-size:13px;">{{ $fmtMad($dashboardData['caisse']) }}</div>
                 </div>
-                <div class="col-md-4 col-sm-6 col-12 d-flex flex-wrap">
-                    <div class="dashboard-project-card">
-                        <div class="card-inner d-flex justify-content-between">
-                            <div class="project-card-bg">
-                                <svg width="165" height="45" viewBox="0 0 165 45" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <path d="M35.9138 6.63813C16.1729 6.7191 0 28.3567 0 28.3567V45H165V16.1529C165 16.1529 156.301 1.60222 143.655 1.26019C132.177 0.949749 132.069 11.8732 120.616 12.4297C107.214 13.081 106.242 -0.579603 92.8337 0.019128C75.4144 0.796974 88.5697 21.7871 71.4887 24.013C54.0891 26.2804 53.7049 6.56516 35.9138 6.63813Z" fill="url(#paint0_linear_2_453)" fill-opacity="0.3"/>
-                                    <path fill-rule="evenodd" clip-rule="evenodd" d="M100.04 2.8398C98.0386 1.76323 95.7571 1.12153 92.7802 1.25332C90.8119 1.34045 89.3351 1.70574 88.1892 2.25881C87.0335 2.81663 86.1523 3.59567 85.465 4.56586C84.0719 6.53241 83.5655 9.14032 83.0551 11.9195C83.0435 11.9828 83.0319 12.0462 83.0202 12.1097C82.5303 14.7806 82.0156 17.5867 80.57 19.8673C79.0653 22.2412 76.4944 24.1318 71.8382 24.7334C67.1691 25.3366 63.5984 24.462 60.6706 22.8553C57.8092 21.285 55.5268 18.9962 53.324 16.7437C53.2287 16.6463 53.1336 16.5489 53.0385 16.4516C50.8987 14.2616 48.8005 12.1142 46.2367 10.4836C43.5933 8.80235 40.5283 7.71912 36.4975 7.73551C31.9321 7.75407 27.4926 9.0098 23.3509 10.9612C19.214 12.9102 15.4534 15.5166 12.2684 18.1449C9.08742 20.7698 6.5052 23.3959 4.71719 25.3677C3.82382 26.3529 3.13026 27.1731 2.66085 27.7459C2.42618 28.0323 2.24762 28.2567 2.12822 28.4089C2.06852 28.485 2.02362 28.543 1.99389 28.5817L1.96074 28.625L1.95279 28.6355L1.95063 28.6384C1.71648 28.9489 1.11069 29.0858 0.597554 28.9441C0.0844186 28.8024 -0.141742 28.4357 0.0924105 28.1251L1.02152 28.3817C0.0924104 28.1251 0.0921933 28.1254 0.0924105 28.1251L0.0960972 28.1203L0.105612 28.1077L0.141983 28.0602C0.17389 28.0187 0.221058 27.9578 0.283107 27.8787C0.407199 27.7205 0.590843 27.4897 0.831002 27.1967C1.31126 26.6106 2.01788 25.7751 2.92658 24.773C4.74271 22.7701 7.37218 20.095 10.6214 17.4138C13.8666 14.7358 17.7548 12.0311 22.0962 9.98567C26.4327 7.94253 31.3009 6.5204 36.4837 6.49933C41.2383 6.48 44.8099 7.78284 47.7164 9.63141C50.4458 11.3674 52.6527 13.627 54.7528 15.7774C54.8627 15.8899 54.9723 16.0022 55.0817 16.114C57.3181 18.4008 59.4508 20.5171 62.0426 21.9395C64.5681 23.3254 67.4889 24.0312 71.4118 23.5244C75.1904 23.0362 77.3216 21.5407 78.6629 19.4245C80.0132 17.2943 80.5035 14.6237 81.0073 11.8796L81.0251 11.7829C81.5257 9.05669 82.0512 6.24783 83.5877 4.07874C84.3652 2.98112 85.4233 2.01264 86.9157 1.2923C88.4181 0.567189 90.2986 0.123664 92.6312 0.020405C96.2754 -0.140915 99.0798 0.669418 101.397 1.91584C103.649 3.12738 105.482 4.77507 107.224 6.34073L107.274 6.38644C109.067 7.99774 110.77 9.51997 112.812 10.6128C114.81 11.6823 117.088 12.3151 120.063 12.1717C125.092 11.9295 127.686 9.47471 130.595 6.72161L130.651 6.66855C133.446 4.02401 136.604 1.06451 142.943 1.23446C146.388 1.32683 149.482 2.37547 152.14 3.81025C154.803 5.24712 157.107 7.11322 158.989 8.94135C160.874 10.7733 162.359 12.5905 163.372 13.9476C163.879 14.6269 164.269 15.1927 164.532 15.5898C164.664 15.7884 164.765 15.9449 164.833 16.0524C164.867 16.1062 164.893 16.1477 164.91 16.1761L164.93 16.2089L164.936 16.2176L164.937 16.2201C164.937 16.2204 164.938 16.2213 163.978 16.4332L164.938 16.2213C165.131 16.542 164.858 16.8968 164.329 17.0139C163.799 17.1309 163.212 16.9658 163.019 16.6451M163.019 16.6451L163.014 16.6369L162.997 16.6085C162.981 16.5831 162.957 16.5445 162.925 16.4939C162.861 16.3926 162.765 16.2427 162.637 16.0511C162.383 15.6677 162.004 15.1179 161.51 14.4564C160.522 13.1318 159.078 11.3665 157.255 9.59499C155.428 7.81967 153.242 6.06137 150.781 4.73287C148.316 3.40227 145.653 2.54453 142.853 2.46946C137.855 2.33547 135.292 4.57148 132.372 7.33466C132.285 7.41722 132.197 7.50028 132.109 7.58372C129.391 10.1616 126.279 13.1124 120.225 13.4041C116.582 13.5796 113.777 12.7796 111.459 11.5389C109.199 10.3293 107.361 8.67733 105.613 7.10679L105.58 7.0769C103.787 5.46541 102.084 3.93947 100.04 2.8398" fill="#FFA21D"/>
-                                    <defs>
-                                    <linearGradient id="paint0_linear_2_453" x1="83" y1="-1.21666e-06" x2="86" y2="34.5" gradientUnits="userSpaceOnUse">
-                                    <stop stop-color="#FFA21D" stop-opacity="0.16"/>
-                                    <stop offset="1" stop-color="#FFEBF0"/>
-                                    </linearGradient>
-                                    </defs>
-                                    </svg>
+            </div>
+        </div>
+        <div class="col-lg-3 col-md-6 col-6">
+            <div class="dash-mini-item">
+                <div class="dash-mini-dot bg-secondary-subtle text-dark"><i class="ti ti-lock"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">{{ __('Coffre-Fort') }}</div>
+                    <div class="fw-bold text-dark" style="font-size:13px;">{{ $fmtMad($dashboardData['coffre']) }}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-3 col-md-6 col-12">
+            <div class="dash-mini-item">
+                <div class="dash-mini-dot bg-info-subtle text-info"><i class="ti ti-building-bank"></i></div>
+                <div>
+                    <div class="text-muted" style="font-size:11px;">{{ __('Banque (Vir. / Chèque / CB)') }}</div>
+                    <div class="fw-bold text-primary" style="font-size:13px;">{{ $fmtMad($dashboardData['banque']) }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 
-                            </div>
-                            <div class="card-content">
-                                <div class="card-top-content d-flex align-items-center ">
-                                    <div class="theme-avtar bg-white">
-                                        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <path d="M17.0625 1.625H15.2977C14.963 0.67925 14.0595 0 13 0C11.9405 0 11.037 0.67925 10.7006 1.625H8.9375C8.489 1.625 8.125 1.989 8.125 2.4375V5.6875C8.125 6.136 8.489 6.5 8.9375 6.5H17.0625C17.511 6.5 17.875 6.136 17.875 5.6875V2.4375C17.875 1.989 17.511 1.625 17.0625 1.625Z" fill="#FFA21D"/>
-                                            <path d="M21.125 3.25H19.5V5.6875C19.5 7.03137 18.4064 8.125 17.0625 8.125H8.9375C7.59363 8.125 6.5 7.03137 6.5 5.6875V3.25H4.875C3.97962 3.25 3.25 3.97962 3.25 4.875V24.375C3.25 25.2866 3.96338 26 4.875 26H21.125C22.0366 26 22.75 25.2866 22.75 24.375V4.875C22.75 3.96338 22.0366 3.25 21.125 3.25ZM12.7628 17.6378L9.51275 20.8878C9.3535 21.0454 9.1455 21.125 8.9375 21.125C8.7295 21.125 8.5215 21.0454 8.36225 20.8878L6.73725 19.2628C6.42037 18.9459 6.42037 18.4308 6.73725 18.1139C7.05412 17.797 7.56925 17.797 7.88613 18.1139L8.9375 19.1636L11.6122 16.4889C11.9291 16.172 12.4443 16.172 12.7611 16.4889C13.078 16.8058 13.0796 17.3193 12.7628 17.6378ZM12.7628 11.1378L9.51275 14.3878C9.3535 14.5454 9.1455 14.625 8.9375 14.625C8.7295 14.625 8.5215 14.5454 8.36225 14.3878L6.73725 12.7628C6.42037 12.4459 6.42037 11.9307 6.73725 11.6139C7.05412 11.297 7.56925 11.297 7.88613 11.6139L8.9375 12.6636L11.6122 9.98887C11.9291 9.672 12.4443 9.672 12.7611 9.98887C13.078 10.3057 13.0796 10.8193 12.7628 11.1378ZM18.6875 19.5H15.4375C14.989 19.5 14.625 19.136 14.625 18.6875C14.625 18.239 14.989 17.875 15.4375 17.875H18.6875C19.136 17.875 19.5 18.239 19.5 18.6875C19.5 19.136 19.136 19.5 18.6875 19.5ZM18.6875 13H15.4375C14.989 13 14.625 12.636 14.625 12.1875C14.625 11.739 14.989 11.375 15.4375 11.375H18.6875C19.136 11.375 19.5 11.739 19.5 12.1875C19.5 12.636 19.136 13 18.6875 13Z" fill="#FFA21D"/>
-                                            </svg>
+<!-- Row 3: Charts (Sales Trend + Stock by Brand Donut) -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-8">
+        <div class="dash-panel h-100">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-chart-bar text-primary"></i>
+                    <span>{{ __('Évolution des Ventes Validées (/chassis-orders)') }}</span>
+                </h5>
+                <div class="btn-group dash-chart-toggle" role="group">
+                    <button type="button" class="btn btn-primary active" id="btnChartMonthly" onclick="switchSalesChart('monthly')">{{ __('12 mois') }}</button>
+                    <button type="button" class="btn btn-outline-primary" id="btnChartDaily" onclick="switchSalesChart('daily')">{{ __('14 jours') }}</button>
+                </div>
+            </div>
+            <div class="p-3">
+                <div id="chassisSalesChart" style="min-height: 295px;"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="dash-panel h-100 d-flex flex-column">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-chart-donut text-warning"></i>
+                    <span>{{ __('Stock par Marque (/brands)') }}</span>
+                </h5>
+                <a href="{{ route('brands.index') }}" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:11px;">{{ __('Voir stock') }}</a>
+            </div>
+            <div class="p-3 flex-grow-1 d-flex flex-column justify-content-between">
+                @if(!empty($brandChartData['series']))
+                    <div id="brandStockDonut" style="min-height: 235px;"></div>
+                @else
+                    <div class="text-center text-muted py-5">
+                        <i class="ti ti-package-off" style="font-size:2.2rem;"></i>
+                        <div class="mt-2 small">{{ __('Aucun châssis en stock actuellement.') }}</div>
+                    </div>
+                @endif
 
-                                    </div>
-                                    <a href="{{ route('orders.index')}}"> <h3 class="mb-0">{{ __('Total Orders') }}</h3></a>
-                                </div>
-                                <div class="card-bottom-content">
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <h2 class="mb-0">{{ $totle_order }}</h2>
-
-                                    </div>
-                                </div>
-                            </div>
-
-                        </div>
+                @php
+                    $srPct = $dashboardData['stock_total'] > 0 ? round(($dashboardData['stock_showroom'] / $dashboardData['stock_total']) * 100) : 0;
+                    $dpPct = 100 - $srPct;
+                @endphp
+                <div class="mt-3 pt-2 border-top">
+                    <div class="d-flex justify-content-between small fw-semibold mb-1">
+                        <span class="text-success"><i class="ti ti-building-store me-1"></i>Show-Room: {{ $dashboardData['stock_showroom'] }} ({{ $srPct }}%)</span>
+                        <span class="text-secondary"><i class="ti ti-building-warehouse me-1"></i>Dépôt: {{ $dashboardData['stock_depot'] }} ({{ $dpPct }}%)</span>
+                    </div>
+                    <div class="progress" style="height: 8px; border-radius: 999px;">
+                        <div class="progress-bar bg-success" style="width: {{ $srPct }}%;"></div>
+                        <div class="progress-bar bg-secondary" style="width: {{ $dpPct }}%;"></div>
                     </div>
                 </div>
             </div>
         </div>
     </div>
-    <div class="row row-gap mb-4">
-        <div class="col-md-6 col-12 d-flex flex-column">
-            <div class="card mb-0 h-100">
-                <div class="card-header">
-                    <h5 class="fs-4">{{ __('Storage Status') }} <small>({{ $users->storage_limit . 'MB' }} / {{ $plan->storage_limit . 'MB' }})</small></h5>
+</div>
 
-                </div>
-                <div class="card-body d-flex align-items-center justify-content-center flex-column">
-                    <div id="device-chart" class="w-100"></div>
-                </div>
+<!-- Row 4: Recent Orders (/chassis-orders) + Live Stock by Brand (/brands) -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-7">
+        <div class="dash-panel h-100">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-receipt text-primary"></i>
+                    <span>{{ __('Dernières Commandes (/chassis-orders)') }}</span>
+                </h5>
+                <a href="{{ route('chassis-orders.index') }}" class="btn btn-sm btn-primary py-1 px-3" style="font-size:12px;">
+                    {{ __('Toutes les commandes') }} <i class="ti ti-arrow-right ms-1"></i>
+                </a>
             </div>
-        </div>
-        <div class="col-md-6 col-12 d-flex flex-column">
-            <div class="card top-product-card table-card mb-0 h-100">
-                <div class="card-header d-flex align-items-center justify-content-between ">
-                    <h5 class="fs-4 mb-0">{{ __('Top Products') }}</h5>
-                    <a href="{{route('product.index')}}" class="btn d-flex align-items-center btn-primary" data-bs-placement="top"  data-bs-toggle="tooltip" title="{{ __('View More') }}">{{__('View More')}}</a>
-
-                </div>
-                <div class="card-body overflow-hidden table-border-style">
-                    <div class="top-product-table">
-                        <div class="table-responsive custom-scrollbar">
-                            <table class="table mb-0">
-                                <thead>
-                                    <tr>
-                                        <th class="bg-transparent">{{ __('Product') }}</th>
-                                        <th class="bg-transparent"> {{ __('Quantity') }}</th>
-                                        <th class="bg-transparent">{{ __('Price') }}</th>
-                                        <th class="bg-transparent"></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @if(!empty($item_id))
-                                        @foreach ($products as $product)
-                                            @foreach ($item_id as $k => $item)
-                                                @if ($product->id == $item)
-                                                    <tr>
-                                                        <td>
-                                                            <div class="d-flex align-items-center">
-                                                                <div class="theme-avtar me-3">
-                                                                    @if (!empty($product->image))
-                                                                        <img src="{{ $product_img . $product->image }}" alt="" class="border border-2 border-primary rounded">
-                                                                    @else
-                                                                        <img src="{{ asset(Storage::url('uploads/is_cover_image/default.jpg')) }}" alt="" class="border border-2 border-primary rounded">
-                                                                    @endif
-                                                                </div>
-                                                                <a href="#" class=" text-dark f-w-500">{{ $product->name }}</a>
-                                                            </div>
-                                                        </td>
-                                                        <td>
-                                                            @if($product->enable_product_variant == 'on')
-                                                                {{ __("In Variant") }}
-                                                            @else
-                                                                {{ $product->quantity }}
-                                                            @endif
-                                                        </td>
-                                                        <td>
-                                                            <span class="f-w-600">
-                                                                @if($product->enable_product_variant == 'on')
-                                                                    {{ __("In Variant") }}
-                                                                @else
-                                                                    {{ \App\Models\Utility::priceFormat($product->price) }}
-                                                                @endif
-                                                            </span>
-                                                        </td>
-                                                        <td><span class="badge top-product-lbl tbl-btn-w p-2 f-10 bg-light-primary">{{ $totle_qty[$k] }}
-                                                            {{ __('Sold') }}</span></td>
-                                                    </tr>
-                                                @endif
-                                            @endforeach
-                                        @endforeach
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0" style="font-size:12.5px;">
+                    <thead class="table-light">
+                        <tr>
+                            <th>{{ __('N°') }}</th>
+                            <th>{{ __('Client') }}</th>
+                            <th>{{ __('Moto / Châssis') }}</th>
+                            <th class="text-end">{{ __('Total') }}</th>
+                            <th class="text-center">{{ __('Statut') }}</th>
+                            <th class="text-end">{{ __('Facture') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($recentChassisOrders as $ord)
+                            @php
+                                $firstItem = $ord->items->first();
+                                $h = $firstItem ? $firstItem->resolveHierarchy($knownBrands ?? []) : null;
+                                $vLabel = $h ? implode(' → ', array_filter([$h['brand'], $h['model'], $h['family']])) : '—';
+                            @endphp
+                            <tr>
+                                <td>
+                                    <span class="dash-order-num">{{ $ord->order_number }}</span>
+                                    <div class="text-muted" style="font-size:10.5px;">{{ $ord->created_at ? $ord->created_at->format('d/m/Y') : '' }}</div>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold text-dark">{{ $ord->customer_name ?: '—' }}</div>
+                                    @if($ord->doc_number)
+                                        <small class="text-muted">{{ $ord->doc_type ?: 'CIN' }}: {{ $ord->doc_number }}</small>
+                                    @endif
+                                </td>
+                                <td>
+                                    <div class="fw-semibold text-dark" style="font-size:11.5px;">{{ \Illuminate\Support\Str::limit($vLabel, 34) }}</div>
+                                    @if($firstItem && $firstItem->chassis_number)
+                                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-monospace" style="font-size:10px;">
+                                            {{ $firstItem->chassis_number }}
+                                        </span>
+                                    @endif
+                                    @if($ord->items->count() > 1)
+                                        <span class="badge bg-light text-dark border" style="font-size:10px;">+{{ $ord->items->count() - 1 }}</span>
+                                    @endif
+                                </td>
+                                <td class="text-end fw-bold text-nowrap">{{ $fmtMad($ord->total_price) }}</td>
+                                <td class="text-center">
+                                    @if($ord->is_avoir)
+                                        <span class="badge" style="background:#7c3aed;">{{ __('Avoir') }}</span>
+                                    @elseif($ord->status === 'validated')
+                                        <span class="badge bg-success">{{ __('Validée') }}</span>
+                                    @elseif($ord->status === 'pending')
+                                        <span class="badge bg-warning text-dark">{{ __('En attente') }}</span>
                                     @else
-                                        <tr height="150px">
-                                            <td class="dataTables-empty" colspan="4">
-                                                {{ __('No data available in table.') }}
-                                            </td>
-                                        </tr>
+                                        <span class="badge bg-danger">{{ __('Rejetée') }}</span>
                                     @endif
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    <div class="row mb-4">
-        <div class="col-12">
-            <div class="card mb-0 h-100">
-                <div class="card-header">
-                    <h5 class="fs-4">{{ __('Orders') }}</h5>
-                </div>
-                <div class="card-body">
-                    <div id="traffic-chart"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-    <div class="row">
-        <div class="col-12">
-            <div class="card mb-0 h-100 top-product-card table-card recent-order-card">
-                <div class="card-header">
-                    <h5 class="fs-4">{{ __('Recent Orders') }}</h5>
-                </div>
-                <div class="card-body">
-                    <div class="recent-order-table">
-                        <div class="table-responsive">
-                            <table class="table mb-0">
-                                <thead>
-                                    <tr>
-                                        <th class="bg-transparent">{{ __('Orders') }}</th>
-                                        <th class="bg-transparent">{{ __('Date') }}</th>
-                                        <th class="bg-transparent">{{ __('Name') }}</th>
-                                        <th class="bg-transparent">{{ __('Value') }}</th>
-                                        <th class="bg-transparent">{{ __('Payment Type') }}</th>
-                                        <th class="bg-transparent">{{ __('Status') }}</th>
-                                        <th class="bg-transparent">{{ __('Action') }}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @if (!empty($new_orders))
-                                        @foreach ($new_orders as $order)
-                                            @if ($order->status != 'Cancel Order')
-                                                <tr>
-                                                    <td>
-                                                    <a href="{{ route('orders.show', \Illuminate\Support\Facades\Crypt::encrypt($order->id)) }}" class="btn  bg-light-primary border border-primary"  data-link="{{ $store_id['store_url'] }}" data-bs-toggle="tooltip" data-toggle="tooltip" data-bs-original-title="{{__('Details')}}" title="{{__('Details')}}">{{ $order->order_id }}</a>
-                                                    </td>
-                                                    <td> {{ \App\Models\Utility::dateFormat($order->created_at) }}</td>
-                                                    <td>{{ $order->name }}</td>
-                                                    @php
-                                                        if (!empty($order->shipping_data)) {
-                                                            $shipping_data = json_decode($order->shipping_data);
-                                                        } else {
-                                                            $shipping_data = '';
-                                                        }
-                                                    @endphp
-                                                    <td>
-                                                        @if(!empty($shipping_data))
-                                                            {{ \App\Models\Utility::priceFormat($order->price + $shipping_data->shipping_price) }}
-                                                        @else
-                                                            {{ \App\Models\Utility::priceFormat($order->price) }}
-                                                        @endif
-                                                    </td>
-                                                    <td>{{ $order->payment_type }}</td>
-                                                    <td>
-                                                        @if ($order->status == 'pending')
-                                                            <span class="badge me-2 tbl-btn-w p-2  bg-light-warning border border-warning order-status-lbl">{{ __('Pending') }}</span>
-                                                            {{ \App\Models\Utility::dateFormat($order->created_at) }}
-                                                        @else
-                                                            <span class="badge me-2 tbl-btn-w p-2  bg-light-primary border border-primary order-status-lbl">{{ __('Delivered') }}</span>
-                                                            {{ \App\Models\Utility::dateFormat($order->updated_at) }}
-                                                        @endif
-                                                    </td>
-                                                    <td class="d-flex action-btn-wrapper">
-                                                        <a href="{{ route('orders.show', \Illuminate\Support\Facades\Crypt::encrypt($order->id)) }}" class="btn bg-warning text-white btn-sm btn-icon  me-2" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ __('Details') }}"> <i  class="ti ti-eye f-20"></i></a>
-                                                    </td>
-                                                </tr>
-                                            @endif
-                                        @endforeach
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    @if($ord->status === 'validated')
+                                        <a href="{{ route('chassis-orders.invoice', $ord->id) }}" target="_blank" class="btn btn-sm btn-outline-warning py-0 px-2" title="{{ __('Facture Archivage') }}">
+                                            <i class="ti ti-file-invoice"></i>
+                                        </a>
+                                        <a href="{{ route('chassis-orders.invoice', $ord->id) . '?simple=1' }}" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2" title="{{ __('Facture Client') }}">
+                                            <i class="ti ti-file-text"></i>
+                                        </a>
+                                    @else
+                                        <span class="text-muted small">—</span>
                                     @endif
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">{{ __('Aucune commande enregistrée.') }}</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
-    <!-- [ sample-page ] end -->
 
+    <div class="col-lg-5">
+        <div class="dash-panel h-100">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-motorbike text-warning"></i>
+                    <span>{{ __('Stock Actuel par Marque (/brands)') }}</span>
+                </h5>
+                <a href="{{ route('brands.index') }}" class="btn btn-sm btn-outline-warning text-dark py-1 px-3" style="font-size:12px;">
+                    {{ __('Gérer le stock') }} <i class="ti ti-arrow-right ms-1"></i>
+                </a>
+            </div>
+            <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle mb-0" style="font-size:12.5px;">
+                    <thead class="table-light sticky-top">
+                        <tr>
+                            <th>{{ __('Marque') }}</th>
+                            <th class="text-center">{{ __('Mod.') }}</th>
+                            <th class="text-center">{{ __('Fam.') }}</th>
+                            <th class="text-center">{{ __('SR / Dép.') }}</th>
+                            <th class="text-end">{{ __('Stock') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($brandStockRows as $br)
+                            @php
+                                $bImg = !empty($br->brand_img) ? ($brand_logo . '/' . $br->brand_img) : $brandFallback;
+                            @endphp
+                            <tr>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <img src="{{ $bImg }}" onerror="this.src='{{ $brandFallback }}'" alt="{{ $br->name }}" class="dash-brand-thumb">
+                                        <span class="fw-bold text-dark">{{ $br->name }}</span>
+                                    </div>
+                                </td>
+                                <td class="text-center"><span class="badge bg-light text-dark border">{{ $br->models_count }}</span></td>
+                                <td class="text-center"><span class="badge bg-info-subtle text-info border border-info-subtle">{{ $br->families_count }}</span></td>
+                                <td class="text-center text-nowrap">
+                                    <small class="text-success fw-semibold">{{ $br->showroom_count }}</small>
+                                    <span class="text-muted">/</span>
+                                    <small class="text-secondary fw-semibold">{{ $br->depot_count }}</small>
+                                </td>
+                                <td class="text-end">
+                                    <span class="badge {{ $br->stock_count > 0 ? 'bg-success' : 'bg-secondary' }}" style="font-size:12px;min-width:34px;">
+                                        {{ $br->stock_count }}
+                                    </span>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="5" class="text-center text-muted py-4">{{ __('Aucune marque enregistrée.') }}</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
 
-<!-- [ Main Content ] end -->
+<!-- Row 5: Top Sold Models + Store QR & Share Card -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-8">
+        <div class="dash-panel h-100">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-trophy text-warning"></i>
+                    <span>{{ __('Top Motos Vendues (Commandes Validées)') }}</span>
+                </h5>
+                <span class="badge bg-light text-dark border">{{ __('Basé sur') }} {{ $dashboardData['orders_validated'] }} {{ __('factures validées') }}</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0" style="font-size:13px;">
+                    <thead class="table-light">
+                        <tr>
+                            <th style="width:45px;">#</th>
+                            <th>{{ __('Marque → Modèle → Famille') }}</th>
+                            <th class="text-center">{{ __('Unités Vendues') }}</th>
+                            <th class="text-end">{{ __("Chiffre d'Affaires") }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($topSoldModels as $idx => $tm)
+                            <tr>
+                                <td>
+                                    <span class="badge {{ $idx < 3 ? 'bg-warning text-dark' : 'bg-light text-dark border' }}">{{ $idx + 1 }}</span>
+                                </td>
+                                <td class="fw-semibold text-dark">{{ $tm['label'] }}</td>
+                                <td class="text-center">
+                                    <span class="badge bg-primary rounded-pill px-3">{{ $tm['units'] }}</span>
+                                </td>
+                                <td class="text-end fw-bold text-success">{{ $fmtMad($tm['revenue']) }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="text-center text-muted py-4">{{ __('Aucune vente validée enregistrée.') }}</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 
+    <div class="col-lg-4">
+        <div class="dash-panel h-100">
+            <div class="dash-panel-header">
+                <h5 class="dash-panel-title">
+                    <i class="ti ti-qrcode text-primary"></i>
+                    <span>{{ __('Vitrine en Ligne & QR Code') }}</span>
+                </h5>
+            </div>
+            <div class="p-3 text-center d-flex flex-column align-items-center justify-content-center">
+                @if(!empty($store_id['store_url']))
+                    <div class="p-2 bg-white border rounded-3 shadow-sm mb-3">
+                        {!! QrCode::size(150)->generate($store_id['store_url']) !!}
+                    </div>
+                    <div class="d-flex gap-2 w-100 mb-2">
+                        <a href="{{ $store_id['store_url'] }}" target="_blank" class="btn btn-primary btn-sm flex-grow-1 fw-bold">
+                            <i class="ti ti-external-link me-1"></i>{{ __('Visiter le Store') }}
+                        </a>
+                        <a href="#!" class="btn btn-outline-secondary btn-sm cp_link" data-link="{{ $store_id['store_url'] }}" title="{{ __('Copier le lien') }}">
+                            <i class="ti ti-copy"></i>
+                        </a>
+                    </div>
+                    <small class="text-muted text-break" style="font-size:11px;">{{ $store_id['store_url'] }}</small>
+                @endif
+            </div>
+        </div>
+    </div>
+</div>
 
 @endif
 @endsection
+
 @push('script-page')
+<script>
+    (function() {
+        var timezone = '{{ !empty($setting['timezone']) ? $setting['timezone'] : 'Africa/Casablanca' }}';
+        try {
+            let today = new Date(new Date().toLocaleString("en-US", { timeZone: timezone }));
+            var curHr = today.getHours();
+            var target = document.getElementById("greetings");
+            if (target) {
+                target.innerHTML = curHr < 18 ? "{{ __('Bonjour') }}," : "{{ __('Bonsoir') }},";
+            }
+        } catch (e) {}
+    })();
+</script>
+
 @if (\Auth::user()->type == 'super admin')
 <script>
     (function() {
         var options = {
-            chart: {
-                height: 250,
-                type: 'area',
-                toolbar: {
-                    show: false,
-                },
-            },
-            dataLabels: {
-                enabled: false
-            },
-            stroke: {
-                width: 2,
-                curve: 'smooth'
-            },
-
-
-            series: [{
-                name: "{{ __('Order') }}",
-                data: {!! json_encode($chartData['data']) !!}
-            }],
-
-            xaxis: {
-                axisBorder: {
-                    show: !1
-                },
-                type: "MMM",
-                categories: {!! json_encode($chartData['label']) !!},
-                title: {
-                    text: '{{ __("Days") }}'
-                }
-            },
+            chart: { height: 250, type: 'area', toolbar: { show: false } },
+            dataLabels: { enabled: false },
+            stroke: { width: 2, curve: 'smooth' },
+            series: [{ name: "{{ __('Order') }}", data: {!! json_encode($chartData['data']) !!} }],
+            xaxis: { axisBorder: { show: false }, type: "MMM", categories: {!! json_encode($chartData['label']) !!}, title: { text: '{{ __("Days") }}' } },
             colors: ['#e83e8c'],
-
-            grid: {
-                strokeDashArray: 4,
-            },
-            legend: {
-                show: false,
-            },
-            // markers: {
-            //     size: 4,
-            //     colors: ['#FFA21D'],
-            //     opacity: 0.9,
-            //     strokeWidth: 2,
-            //     hover: {
-            //         size: 7,
-            //     }
-            // },
-            yaxis: {
-                tickAmount: 3,
-                title: {
-                text: '{{ __("Amount") }}'
-            },
-            }
+            grid: { strokeDashArray: 4 },
+            legend: { show: false },
+            yaxis: { tickAmount: 3, title: { text: '{{ __("Amount") }}' } }
         };
-        var chart = new ApexCharts(document.querySelector("#plan_order"), options);
-        chart.render();
+        new ApexCharts(document.querySelector("#plan_order"), options).render();
     })();
-
 </script>
 @else
 <script>
     $(document).ready(function() {
-        $('.cp_link').on('click', function() {
+        $('.cp_link').on('click', function(e) {
+            e.preventDefault();
             var value = $(this).attr('data-link');
-            var $temp = $("<input>");
-            $("body").append($temp);
-            $temp.val(value).select();
-            document.execCommand("copy");
-            $temp.remove();
-            show_toastr('Success', '{{ __('Link copied') }}', 'success')
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(value);
+            } else {
+                var $temp = $("<input>");
+                $("body").append($temp);
+                $temp.val(value).select();
+                document.execCommand("copy");
+                $temp.remove();
+            }
+            show_toastr('Success', '{{ __("Lien copié !") }}', 'success');
         });
     });
-    (function () {
-        var options = {
-            chart: {
-                height: 250,
-                type: 'area',
-                toolbar: {
-                    show: false,
-                },
-            },
-            dataLabels: {
-                enabled: false
-            },
-            stroke: {
-                width: 2,
-                curve: 'smooth'
-            },
-            series: [{
-                name: "{{ __('Order') }}",
-                data: {!! json_encode($chartData['data']) !!}
-            }],
-            xaxis: {
-                axisBorder: {
-                    show: !1
-                },
-                type: "MMM",
-                categories: {!! json_encode($chartData['label']) !!},
-                title: {
-                    text: '{{ __("Days") }}'
-                }
-            },
-            colors: ['#ffa21d', '#FF3A6E'],
 
-            grid: {
-                strokeDashArray: 4,
-            },
-            legend: {
-                show: false,
-            },
-            yaxis: {
-                tickAmount: 3,
-                title: {
-                text: '{{ __("Amount") }}'
-            },
-            }
-        };
-        var chart = new ApexCharts(document.querySelector("#traffic-chart"), options);
-        chart.render();
-    })();
-    (function () {
-        var options = {
-            chart: {
-                height: 80,
-                type: 'area',
-                toolbar: {
-                    show: false,
-                },
-            },
-            dataLabels: {
-                enabled: false,
-                show:false,
-            },
-            stroke: {
-                width: 2,
-                curve: 'smooth',
-            },
-            series: [{
-                name: "{{ __('Sales') }}",
-                data: {!! json_encode($saleData['data']) !!}
-            }],
-            colors: ['#6FD943'],
-            grid: {
-                strokeDashArray: 4,
-                show: false,
-            },
-            legend: {
-                show: false,
-            },
-            markers: {
-                enabled: false
-            },
-            yaxis: {
-                show: false,
-            },
-            xaxis: {
-                labels: {
-                    show: false,
-                },
-                axisBorder: {
-                    show: false,
-                },
-                axisTicks: {
-                    show: false,
-                },
-                tooltip: {
-                    enabled: false,
-                }
-            },
-            tooltip: {
-                enabled: false,
-            },
-            fill: {
-                type: 'gradient',
-                gradient: {
-                    shade: 'dark',
-                    type: "horizontal",
-                    shadeIntensity: 0,
-                    gradientToColors: undefined,
-                    inverseColors: true,
-                    opacityFrom: 0,
-                    opacityTo: 0,
-                    stops: [0, 50, 100],
-                    colorStops: []
-                }
-            }
-        };
-        var chart = new ApexCharts(document.querySelector("#TotalSales"), options);
-        chart.render();
-    })();
-    (function () {
-        var options = {
-            chart: {
-                height: 80,
-                type: 'area',
-                toolbar: {
-                    show: false,
-                },
-            },
-            dataLabels: {
-                enabled: false,
-                show:false,
-            },
-            stroke: {
-                width: 2,
-                curve: 'smooth',
-            },
-            series: [{
-                name: "{{ __('Order') }}",
-                data: {!! json_encode($chartData['data']) !!}
-            }],
-            colors: ['#6FD943'],
-            grid: {
-                strokeDashArray: 4,
-                show: false,
-            },
-            legend: {
-                show: false,
-            },
-            markers: {
-                enabled: false
-            },
-            yaxis: {
-                show: false,
-            },
-            xaxis: {
-                labels: {
-                    show: false,
-                },
-                axisBorder: {
-                    show: false,
-                },
-                axisTicks: {
-                    show: false,
-                },
-                tooltip: {
-                    enabled: false,
-                }
-            },
-            tooltip: {
-                enabled: false,
-            },
-            fill: {
-                type: 'gradient',
-                gradient: {
-                    shade: 'dark',
-                    type: "horizontal",
-                    shadeIntensity: 0,
-                    gradientToColors: undefined,
-                    inverseColors: true,
-                    opacityFrom: 0,
-                    opacityTo: 0,
-                    stops: [0, 50, 100],
-                    colorStops: []
-                }
-            }
-        };
-        var chart = new ApexCharts(document.querySelector("#TotalOrders"), options);
-        chart.render();
-    })();
-    (function () {
-        var options = {
-            chart: {
-                height: 80,
-                type: 'area',
-                toolbar: {
-                    show: false,
-                },
-            },
-            dataLabels: {
-                enabled: false,
-                show:false,
-            },
-            stroke: {
-                width: 2,
-                curve: 'smooth',
-            },
-            series: [{
-                name: "{{ __('Order') }}",
-                data: []
-            }],
-            colors: ['#6FD943'],
-            grid: {
-                strokeDashArray: 4,
-                show: false,
-            },
-            legend: {
-                show: false,
-            },
-            markers: {
-                enabled: false
-            },
-            yaxis: {
-                show: false,
-            },
-            xaxis: {
-                labels: {
-                    show: false,
-                },
-                axisBorder: {
-                    show: false,
-                },
-                axisTicks: {
-                    show: false,
-                },
-                tooltip: {
-                    enabled: false,
-                }
-            },
-            tooltip: {
-                enabled: false,
-            },
-            fill: {
-                type: 'gradient',
-                gradient: {
-                    shade: 'dark',
-                    type: "horizontal",
-                    shadeIntensity: 0,
-                    gradientToColors: undefined,
-                    inverseColors: true,
-                    opacityFrom: 0,
-                    opacityTo: 0,
-                    stops: [0, 50, 100],
-                    colorStops: []
-                }
-            }
-        };
-        var chart = new ApexCharts(document.querySelector("#TotalProducts"), options);
-        chart.render();
-    })();
+    // ── Sales Revenue & Order Count Chart (/chassis-orders) ──
+    const SALES_CHART_DATA = @json($salesChartData);
+    let chassisSalesChartInstance = null;
 
-    (function () {
-        var options = {
-            series: [{{ round($storage_limit,2) }}],
+    function renderSalesChart(mode) {
+        const labels  = mode === 'daily' ? SALES_CHART_DATA.daily_labels  : SALES_CHART_DATA.monthly_labels;
+        const revenue = mode === 'daily' ? SALES_CHART_DATA.daily_revenue : SALES_CHART_DATA.monthly_revenue;
+        const counts  = mode === 'daily' ? SALES_CHART_DATA.daily_count   : SALES_CHART_DATA.monthly_count;
+
+        const options = {
             chart: {
-                height: 600,
-                type: 'radialBar',
-                offsetY: -20,
-                sparkline: {
-                    enabled: true
-                }
+                height: 295,
+                type: 'line',
+                toolbar: { show: false },
+                fontFamily: 'inherit',
+            },
+            stroke: {
+                width: [0, 3],
+                curve: 'smooth',
             },
             plotOptions: {
-                radialBar: {
-                    startAngle: -90,
-                    endAngle: 90,
-                    track: {
-                        background: "#e7e7e7",
-                        strokeWidth: '97%',
-                        margin: 5, // margin is in pixels
-                    },
-                    dataLabels: {
-                        name: {
-                            show: true
-                        },
-                        value: {
-                            offsetY: -50,
-                            fontSize: '20px'
+                bar: { borderRadius: 6, columnWidth: '48%' }
+            },
+            dataLabels: { enabled: false },
+            series: [
+                { name: "{{ __('CA Validé (MAD)') }}", type: 'column', data: revenue },
+                { name: "{{ __('Commandes') }}",       type: 'line',   data: counts  }
+            ],
+            colors: ['#ff7300', '#1e293b'],
+            xaxis: { categories: labels },
+            yaxis: [
+                {
+                    title: { text: 'MAD' },
+                    labels: {
+                        formatter: val => Number(val || 0).toLocaleString('fr-FR', { maximumFractionDigits: 0 })
+                    }
+                },
+                {
+                    opposite: true,
+                    title: { text: '{{ __("Commandes") }}' },
+                    labels: { formatter: val => Math.round(val || 0) }
+                }
+            ],
+            tooltip: {
+                shared: true,
+                intersect: false,
+                y: [
+                    { formatter: val => Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MAD' },
+                    { formatter: val => Math.round(val || 0) + ' {{ __("commande(s)") }}' }
+                ]
+            },
+            grid: { strokeDashArray: 4 },
+            legend: { position: 'top', horizontalAlign: 'right' }
+        };
+
+        const el = document.querySelector('#chassisSalesChart');
+        if (!el) return;
+        if (chassisSalesChartInstance) {
+            chassisSalesChartInstance.destroy();
+        }
+        chassisSalesChartInstance = new ApexCharts(el, options);
+        chassisSalesChartInstance.render();
+    }
+
+    window.switchSalesChart = function(mode) {
+        const mBtn = document.getElementById('btnChartMonthly');
+        const dBtn = document.getElementById('btnChartDaily');
+        if (mode === 'daily') {
+            dBtn.className = 'btn btn-primary active';
+            mBtn.className = 'btn btn-outline-primary';
+        } else {
+            mBtn.className = 'btn btn-primary active';
+            dBtn.className = 'btn btn-outline-primary';
+        }
+        renderSalesChart(mode);
+    };
+
+    renderSalesChart('monthly');
+
+    // ── Brand Stock Distribution Donut (/brands) ──
+    const BRAND_CHART_DATA = @json($brandChartData);
+    (function() {
+        const el = document.querySelector('#brandStockDonut');
+        if (!el || !BRAND_CHART_DATA.series || !BRAND_CHART_DATA.series.length) return;
+        const options = {
+            chart: { height: 245, type: 'donut', fontFamily: 'inherit' },
+            series: BRAND_CHART_DATA.series,
+            labels: BRAND_CHART_DATA.labels,
+            colors: ['#ff7300', '#1e293b', '#10b981', '#0ea5e9', '#7c3aed', '#f59e0b', '#ef4444', '#64748b'],
+            legend: { position: 'bottom', fontSize: '12px' },
+            dataLabels: { enabled: true, formatter: (val) => Math.round(val) + '%' },
+            plotOptions: {
+                pie: {
+                    donut: {
+                        size: '62%',
+                        labels: {
+                            show: true,
+                            total: {
+                                show: true,
+                                label: 'Stock Total',
+                                formatter: () => '{{ $dashboardData["stock_total"] }}'
+                            }
                         }
                     }
                 }
-            },
-            grid: {
-                padding: {
-                    top: -10
-                }
-            },
-            colors: ["#6FD943"],
-            labels: ['Used'],
-            responsive: [{
-                breakpoint: 1300, // Maximum screen width for this rule
-                options: {
-                    chart: {
-                        width: '100%',
-                        height:'400px'// Set width to 100% for responsiveness
-                    },
-                    legend: {
-                        position: 'bottom' // Position legend at the bottom
-                    }
-                },
-                // breakpoint: 380, // Maximum screen width for this rule
-                // options: {
-                //     chart: {
-                //         width: '100%',
-                //         height:'300px'// Set width to 100% for responsiveness
-                //     },
-                //     legend: {
-                //         position: 'bottom' // Position legend at the bottom
-                //     }
-                // },
-
-            }]
+            }
         };
-        var chart = new ApexCharts(document.querySelector("#device-chart"), options);
-        chart.render();
+        new ApexCharts(el, options).render();
     })();
-
-
-    //social sharing
-    $(document).ready(function() {
-        var customURL = {!! json_encode(url('/store/' . $store_id->slug)) !!};
-        $('.Demo1').socialSharingPlugin({
-            url: customURL,
-            title: $('meta[property="og:title"]').attr('content'),
-            description: $('meta[property="og:description"]').attr('content'),
-            img: $('meta[property="og:image"]').attr('content'),
-            enable: ['whatsapp', 'facebook', 'twitter', 'pinterest', 'linkedin']
-        });
-
-        $('.socialShareButton').click(function(e) {
-            e.preventDefault();
-            $('.sharingButtonsContainer').toggle();
-        });
-    });
 </script>
 @endif
 @endpush
-

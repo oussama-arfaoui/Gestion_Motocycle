@@ -8,3 +8,10 @@
 .env.backup
 storage/logs/*.log
 error_log
+
+# Archives & database dumps
+*.zip
+*.sql
+/vendor/dompdf/dompdf/lib/fonts/inter_*
+/vendor/dompdf/dompdf/lib/fonts/Helvetica-Oblique.afm.json
+/vendor/dompdf/dompdf/lib/fonts/installed-fonts.json

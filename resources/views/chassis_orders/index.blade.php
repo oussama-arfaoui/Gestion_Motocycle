@@ -3,160 +3,105 @@
 @section('breadcrumb')
     <li class="breadcrumb-item"><a href="{{ route('dashboard') }}">{{ __('Maison') }}</a></li>
     <li class="breadcrumb-item active" aria-current="page">{{ __('Commandes') }}</li>
-<!-- Import Orders PIN Modal (CHASSIS_EDIT_PIN) -->
-<div class="modal fade" id="importOrdersPinModal" tabindex="-1" data-bs-backdrop="static">
-    <div class="modal-dialog modal-sm modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title text-white"><i class="ti ti-lock me-1"></i>{{ __('Code PIN Import') }}</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <p class="small text-muted mb-2">{{ __('Entrez le code PIN administrateur pour accéder à l\'importation des factures.') }}</p>
-                <input type="password" id="importOrdersPinInput" class="form-control form-control-lg text-center" maxlength="16" placeholder="••••" autocomplete="new-password">
-                <div id="importOrdersPinError" class="text-danger small mt-2 d-none"></div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
-                <button type="button" class="btn btn-primary btn-sm" id="verifyImportPinBtn">
-                    <i class="ti ti-check me-1"></i>{{ __('Déverrouiller') }}
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Import Invoices Preview & Validation Modal -->
-<div class="modal fade" id="importOrdersModal" tabindex="-1" data-bs-backdrop="static">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header bg-light">
-                <div>
-                    <h5 class="modal-title fw-bold mb-0"><i class="ti ti-file-import text-primary me-2"></i>{{ __('Importer des Factures (Excel)') }}</h5>
-                    <small class="text-muted">
-                        {{ __('Dernière facture enregistrée :') }}
-                        <span class="order-num ms-1" id="importLastOrderBadge">{{ $lastOrderNumber ?? '—' }}</span>
-                    </small>
-                </div>
-                <div class="d-flex align-items-center gap-2">
-                    <a href="{{ route('chassis-orders.import.template') }}" class="btn btn-sm btn-outline-primary">
-                        <i class="ti ti-download me-1"></i>{{ __('Télécharger le modèle Excel') }}
-                    </a>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-            </div>
-            <div class="modal-body">
-                <div class="alert alert-info py-2 px-3 small mb-3">
-                    <strong>{{ __('Format attendu :') }}</strong>
-                    <code>DATE | N° FACT | Nom du client | N° CIN | N° CHÂSSIS | FAMILLE | COULEUR | PRIX</code>
-                    <br>{{ __('Toutes les nouvelles factures sont importées en statut') }} <span class="badge bg-warning text-dark">{{ __('En attente') }}</span> {{ __('pour validation. Les factures déjà présentes sont automatiquement ignorées.') }}
-                </div>
-
-                <div class="row g-2 align-items-end mb-3">
-                    <div class="col-md-8">
-                        <label class="form-label fw-semibold small mb-1">{{ __('Fichier Excel / CSV à analyser') }} <span class="text-danger">*</span></label>
-                        <input type="file" id="importOrdersFileInput" class="form-control form-control-sm" accept=".xlsx,.xls,.csv">
-                    </div>
-                    <div class="col-md-4">
-                        <button type="button" class="btn btn-sm btn-primary w-100" id="analyzeImportOrdersBtn">
-                            <i class="ti ti-scan me-1"></i>{{ __('Analyser & Vérifier le fichier') }}
-                        </button>
-                    </div>
-                </div>
-
-                <div id="importPreviewError" class="alert alert-danger py-2 small d-none"></div>
-
-                <div id="importPreviewSection" class="d-none">
-                    {{-- Summary badges --}}
-                    <div class="d-flex flex-wrap gap-2 mb-3" id="importSummaryBadges"></div>
-
-                    {{-- Missing sequence alert --}}
-                    <div id="importMissingSeqAlert" class="alert alert-warning py-2 px-3 small d-none"></div>
-
-                    {{-- Stock conflict (/brands) extra validation banner --}}
-                    <div id="importStockConflictBox" class="alert alert-danger border-danger p-3 small d-none">
-                        <div class="fw-bold mb-1">
-                            <i class="ti ti-alert-triangle me-1"></i>{{ __('ALERTE STOCK (/brands) : Certains N° de châssis existent encore dans le stock !') }}
-                        </div>
-                        <p class="mb-2">{{ __('Ces véhicules apparaissent toujours en stock sur /brands. Choisissez comment traiter ces châssis et confirmez cette validation supplémentaire :') }}</p>
-                        <div class="d-flex flex-wrap gap-3 mb-2">
-                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
-                                <input type="radio" name="import_stock_action" value="keep_warn" class="form-check-input mt-0" checked>
-                                <span>{{ __('Importer en « En attente » avec alerte (vérification à la validation)') }}</span>
-                            </label>
-                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
-                                <input type="radio" name="import_stock_action" value="remove_stock" class="form-check-input mt-0">
-                                <span>{{ __('Retirer immédiatement du stock (/brands) à l\'import') }}</span>
-                            </label>
-                            <label class="form-check-label d-flex align-items-center gap-1" style="cursor:pointer;">
-                                <input type="radio" name="import_stock_action" value="skip_stock" class="form-check-input mt-0">
-                                <span>{{ __('Ignorer les factures dont le châssis est encore en stock') }}</span>
-                            </label>
-                        </div>
-                        <div class="form-check border-top pt-2 mt-2">
-                            <input type="checkbox" class="form-check-input" id="importStockAckCheckbox">
-                            <label class="form-check-label fw-bold text-danger" for="importStockAckCheckbox">
-                                {{ __('Je confirme avoir vérifié les N° de châssis déjà présents dans le stock (/brands).') }}
-                            </label>
-                        </div>
-                    </div>
-
-                    {{-- Preview table --}}
-                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
-                        <table class="table table-sm table-bordered table-hover align-middle mb-0">
-                            <thead class="table-light sticky-top">
-                                <tr>
-                                    <th style="width:36px;" class="text-center">
-                                        <input type="checkbox" id="importSelectAllRows" class="form-check-input" checked>
-                                    </th>
-                                    <th style="width:60px;">{{ __('Ligne') }}</th>
-                                    <th style="width:95px;">{{ __('Date') }}</th>
-                                    <th style="width:100px;">{{ __('N° Fact') }}</th>
-                                    <th>{{ __('Client / CIN') }}</th>
-                                    <th>{{ __('N° Châssis') }}</th>
-                                    <th>{{ __('Famille / Couleur') }}</th>
-                                    <th style="width:95px;" class="text-end">{{ __('Prix') }}</th>
-                                    <th>{{ __('Vérification & Alertes') }}</th>
-                                </tr>
-                            </thead>
-                            <tbody id="importPreviewTbody"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-            <div class="modal-footer justify-content-between">
-                <div class="small text-muted" id="importSelectedCounter"></div>
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Fermer') }}</button>
-                    <button type="button" class="btn btn-success btn-sm d-none" id="confirmImportOrdersBtn">
-                        <i class="ti ti-check me-1"></i>{{ __('Importer en statut « En attente »') }}
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
 @endsection
-@push('css-page')
+@push('css')
 <style>
-    /* ── Stats cards ── */
-    .stat-card {
-        border: none;
-        border-radius: 12px;
-        overflow: hidden;
-        transition: transform .15s, box-shadow .15s;
+    /* ── High-Contrast KPI Gradient Cards (same design as /brands) ── */
+    .kpi-card {
+        border: none !important;
+        border-radius: 14px !important;
+        color: #ffffff !important;
         cursor: pointer;
+        transition: transform 0.2s ease, box-shadow 0.2s ease, outline 0.15s ease;
     }
-    .stat-card:hover { transform: translateY(-3px); box-shadow: 0 8px 24px rgba(0,0,0,.12); }
-    .stat-card .stat-icon {
-        width: 48px; height: 48px;
-        border-radius: 10px;
-        display: flex; align-items: center; justify-content: center;
-        font-size: 22px;
+    .kpi-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 12px 26px rgba(15, 23, 42, 0.16) !important;
     }
-    .stat-card .stat-val { font-size: 28px; font-weight: 800; line-height: 1; }
-    .stat-card .stat-lbl { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+    .kpi-card.active-kpi {
+        box-shadow: 0 0 0 3px #0f172a, 0 12px 24px rgba(15, 23, 42, 0.2) !important;
+        transform: translateY(-2px);
+    }
+    .kpi-card-total     { background: linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%) !important; }
+    .kpi-card-pending   { background: linear-gradient(135deg, #ff5a00 0%, #f59e0b 100%) !important; }
+    .kpi-card-validated { background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important; }
+    .kpi-card-rejected  { background: linear-gradient(135deg, #be123c 0%, #ef4444 100%) !important; }
+    .kpi-label {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: rgba(255, 255, 255, 0.92) !important;
+        margin-bottom: 4px;
+    }
+    .kpi-value {
+        font-size: 2rem;
+        font-weight: 800;
+        line-height: 1.1;
+        color: #ffffff !important;
+    }
+    .kpi-sub {
+        font-size: 11.5px;
+        color: rgba(255, 255, 255, 0.85) !important;
+        margin-top: 4px;
+    }
+    .kpi-icon-box {
+        width: 52px;
+        height: 52px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.75rem;
+        color: #ffffff !important;
+        flex-shrink: 0;
+    }
+
+    /* ── Big Normal vs Facture d'Avoir Mode Tabs ── */
+    .order-mode-tabs {
+        display: inline-flex;
+        gap: 8px;
+        background: #f1f5f9;
+        padding: 5px;
+        border-radius: 12px;
+        border: 1px solid #e2e8f0;
+    }
+    .order-mode-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 16px;
+        border-radius: 9px;
+        border: none;
+        background: transparent;
+        color: #475569;
+        font-size: 13.5px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.18s ease;
+    }
+    .order-mode-tab:hover {
+        background: rgba(255,255,255,0.7);
+        color: #0f172a;
+    }
+    .order-mode-tab.active-normal {
+        background: #0f172a;
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
+    }
+    .order-mode-tab.active-avoir {
+        background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%);
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(124, 58, 237, 0.28);
+    }
+    .pill-avoir {
+        background: #f5f3ff;
+        color: #6d28d9;
+        border: 1px solid #c4b5fd;
+    }
+    .pill-avoir .dot { background: #7c3aed; }
+    .orders-table tr.order-row.is-avoir-row { border-left: 4px solid #7c3aed !important; }
 
     /* ── Validation flow ── */
     .flow-bar {
@@ -283,9 +228,111 @@
         background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%);
         border: 1px solid #bbf7d0;
         border-radius: 6px; padding: 2px 6px;
-        font-size: 10px; font-weight: 700; color: #166534;
+        font-size: 10.5px; font-weight: 700; color: #166534;
         box-shadow: 0 1px 2px rgba(0,0,0,0.08);
     }
+
+    /* ── Marque → Modèle → Famille hierarchy pills ── */
+    .item-hierarchy-path {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 5px;
+        line-height: 1.25;
+    }
+    .hier-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 7px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.1px;
+    }
+    .hier-brand {
+        background: #fff3e8;
+        color: #c2410c;
+        border: 1px solid #fed7aa;
+    }
+    .hier-model {
+        background: #f1f5f9;
+        color: #1e293b;
+        border: 1px solid #cbd5e1;
+    }
+    .hier-family {
+        background: #e0f2fe;
+        color: #0369a1;
+        border: 1px solid #bae6fd;
+    }
+    .hier-sep {
+        color: #94a3b8;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    .item-chip.clickable-chassis {
+        cursor: pointer;
+    }
+    .item-chip.clickable-chassis:hover {
+        background: #e0e7ff;
+        border-color: #6366f1;
+        color: #312e81;
+    }
+    .history-count-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%);
+        color: #fff;
+        border-radius: 999px;
+        padding: 2px 7px;
+        font-size: 10px;
+        font-weight: 700;
+        cursor: pointer;
+        border: none;
+        box-shadow: 0 2px 6px rgba(124, 58, 237, 0.25);
+        transition: transform 0.15s;
+    }
+    .history-count-badge:hover {
+        transform: translateY(-1px);
+        color: #fff;
+    }
+    .ch-timeline {
+        position: relative;
+        padding-left: 26px;
+        margin: 0;
+    }
+    .ch-timeline::before {
+        content: '';
+        position: absolute;
+        left: 9px;
+        top: 6px;
+        bottom: 6px;
+        width: 2px;
+        background: #e2e8f0;
+    }
+    .ch-timeline-item {
+        position: relative;
+        margin-bottom: 14px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid #e2e8f0;
+        background: #fff;
+    }
+    .ch-timeline-dot {
+        position: absolute;
+        left: -23px;
+        top: 15px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 3px solid #fff;
+        box-shadow: 0 0 0 2px #cbd5e1;
+    }
+    .ch-timeline-dot.dot-sale    { background: #10b981; box-shadow: 0 0 0 2px #a7f3d0; }
+    .ch-timeline-dot.dot-avoir   { background: #7c3aed; box-shadow: 0 0 0 2px #ddd6fe; }
+    .ch-timeline-dot.dot-return  { background: #f59e0b; box-shadow: 0 0 0 2px #fde68a; }
+    .ch-timeline-dot.dot-reject  { background: #ef4444; box-shadow: 0 0 0 2px #fecaca; }
 
     /* ── Total ── */
     .total-val { 
@@ -310,83 +357,274 @@
     .empty-state { padding: 60px 20px; text-align: center; }
     .empty-state .empty-icon { font-size: 64px; color: #dee2e6; }
 
-    /* ── Compact header pagination ── */
+    /* ── Compact header pagination & polished 2-row toolbar ── */
+    .orders-card-header {
+        background: #ffffff;
+        border-bottom: 1px solid #f1f5f9 !important;
+        padding: 18px 22px 14px !important;
+    }
+    .orders-header-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 14px;
+    }
+    .orders-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .orders-header-actions .btn-toolbar-action {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 38px;
+        padding: 0 15px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 700;
+        white-space: nowrap;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .orders-header-actions .btn-toolbar-action:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+    }
+    .orders-filter-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 10px 14px;
+    }
+    .orders-filter-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        flex: 1 1 420px;
+    }
+    .orders-search-box {
+        position: relative;
+        flex: 1 1 240px;
+        max-width: 340px;
+        min-width: 210px;
+    }
+    .orders-search-box .search-icon {
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+        color: #94a3b8;
+        font-size: 15px;
+        pointer-events: none;
+    }
+    .orders-search-box input {
+        height: 36px;
+        padding-left: 34px;
+        padding-right: 30px;
+        border-radius: 9px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        font-size: 13px;
+        color: #1e293b;
+        width: 100%;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .orders-search-box input:focus {
+        border-color: #ff7300;
+        box-shadow: 0 0 0 3px rgba(255, 115, 0, 0.14);
+        outline: none;
+    }
+    .orders-search-box .search-clear-btn {
+        position: absolute;
+        right: 6px;
+        top: 50%;
+        transform: translateY(-50%);
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        padding: 2px 5px;
+        cursor: pointer;
+        border-radius: 6px;
+        display: none;
+        line-height: 1;
+    }
+    .orders-search-box .search-clear-btn:hover { color: #ef4444; background: #fee2e2; }
+    .orders-date-box {
+        display: inline-flex;
+        align-items: center;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 9px;
+        height: 36px;
+        padding: 0 6px 0 10px;
+        gap: 6px;
+    }
+    .orders-date-box input[type="date"] {
+        border: none;
+        background: transparent;
+        font-size: 12.5px;
+        color: #1e293b;
+        padding: 0;
+        height: 32px;
+        width: 122px;
+        outline: none;
+    }
+    .orders-date-box .btn-clear-date {
+        border: none;
+        background: #f1f5f9;
+        color: #64748b;
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition: all 0.15s;
+    }
+    .orders-date-box .btn-clear-date:hover {
+        background: #fee2e2;
+        color: #dc2626;
+    }
+    .orders-pagination-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-left: auto;
+    }
+    .orders-per-page-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #64748b;
+        font-weight: 600;
+    }
+    .orders-per-page-wrap select {
+        height: 34px;
+        min-width: 72px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background-color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #1e293b;
+        padding: 0 26px 0 10px;
+    }
     .orders-pagination-toolbar .pagination {
         margin-bottom: 0;
-        gap: 2px;
+        gap: 3px;
     }
     .orders-pagination-toolbar .page-link {
-        padding: 0.25rem 0.55rem;
-        font-size: 0.8rem;
-        line-height: 1.4;
-        border-radius: 6px !important;
+        height: 34px;
+        min-width: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 9px;
+        font-size: 12.5px;
+        font-weight: 600;
+        border-radius: 8px !important;
         color: #475569;
-        border-color: #cbd5e1;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        transition: all 0.15s;
+    }
+    .orders-pagination-toolbar .page-link:hover {
+        border-color: #ff7300;
+        color: #ff7300;
+        background: #fff7ed;
     }
     .orders-pagination-toolbar .page-item.active .page-link {
-        background-color: #0d6efd;
-        border-color: #0d6efd;
+        background-color: #ff7300;
+        border-color: #ff7300;
         color: #fff;
-        font-weight: 600;
+        font-weight: 700;
+        box-shadow: 0 2px 6px rgba(255, 115, 0, 0.28);
     }
     .orders-pagination-toolbar .page-item.disabled .page-link {
         color: #94a3b8;
         background-color: #f8fafc;
     }
+    @media (max-width: 768px) {
+        .orders-card-header { padding: 14px !important; }
+        .orders-header-top { flex-direction: column; align-items: stretch; }
+        .orders-header-actions { justify-content: flex-end; }
+        .orders-filter-left { flex: 1 1 100%; }
+        .orders-search-box { max-width: 100%; }
+        .orders-date-box { width: 100%; justify-content: space-between; }
+        .orders-date-box input[type="date"] { width: auto; flex: 1; }
+        .orders-pagination-toolbar { width: 100%; justify-content: space-between; margin-left: 0; }
+    }
 </style>
 @endpush
 @section('content')
 
-{{-- ── STATS CARDS ── --}}
+{{-- ── STATS CARDS (same high-contrast gradient design as /brands) ── --}}
 <div class="row g-3 mb-4">
     <div class="col-6 col-md-3">
-        <div class="card stat-card h-100 filter-stat" data-filter="all">
-            <div class="card-body d-flex align-items-center gap-3" style="background:linear-gradient(135deg,#1a1a2e 60%,#2d2d44);">
-                <div class="stat-icon" style="background:rgba(255,255,255,.1);">
-                    <i class="ti ti-clipboard-list" style="color:#fff;"></i>
-                </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-total filter-stat active-kpi" data-filter="all">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
                 <div>
-                    <div class="stat-val" style="color:#fff;">{{ $stats['total'] }}</div>
-                    <div class="stat-lbl" style="color:rgba(255,255,255,.6);">Total</div>
+                    <div class="kpi-label">{{ __('Total Commandes') }}</div>
+                    <h2 class="kpi-value mb-0">{{ $stats['normal'] }}</h2>
+                    <div class="kpi-sub">{{ __('Avoirs') }}: <strong>{{ $stats['avoir'] }}</strong></div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-clipboard-list"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-6 col-md-3">
-        <div class="card stat-card h-100 filter-stat" data-filter="pending">
-            <div class="card-body d-flex align-items-center gap-3" style="background:linear-gradient(135deg,#fffbeb,#fef3c7);">
-                <div class="stat-icon" style="background:#fef3c7;">
-                    <i class="ti ti-clock" style="color:#d97706;"></i>
-                </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-pending filter-stat" data-filter="pending">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
                 <div>
-                    <div class="stat-val" style="color:#d97706;">{{ $stats['pending'] }}</div>
-                    <div class="stat-lbl" style="color:#92600a;">En attente</div>
+                    <div class="kpi-label">{{ __('En attente') }}</div>
+                    <h2 class="kpi-value mb-0">{{ $stats['pending'] }}</h2>
+                    <div class="kpi-sub">{{ __('À valider') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-clock"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-6 col-md-3">
-        <div class="card stat-card h-100 filter-stat" data-filter="validated">
-            <div class="card-body d-flex align-items-center gap-3" style="background:linear-gradient(135deg,#f0fdf4,#dcfce7);">
-                <div class="stat-icon" style="background:#dcfce7;">
-                    <i class="ti ti-circle-check" style="color:#16a34a;"></i>
-                </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-validated filter-stat" data-filter="validated">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
                 <div>
-                    <div class="stat-val" style="color:#16a34a;">{{ $stats['validated'] }}</div>
-                    <div class="stat-lbl" style="color:#065f46;">Validées</div>
+                    <div class="kpi-label">{{ __('Validées') }}</div>
+                    <h2 class="kpi-value mb-0">{{ $stats['validated'] }}</h2>
+                    <div class="kpi-sub">{{ __('Factures confirmées') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-circle-check"></i>
                 </div>
             </div>
         </div>
     </div>
     <div class="col-6 col-md-3">
-        <div class="card stat-card h-100 filter-stat" data-filter="rejected">
-            <div class="card-body d-flex align-items-center gap-3" style="background:linear-gradient(135deg,#fff1f2,#fee2e2);">
-                <div class="stat-icon" style="background:#fee2e2;">
-                    <i class="ti ti-circle-x" style="color:#dc2626;"></i>
-                </div>
+        <div class="card border-0 shadow-sm h-100 kpi-card kpi-card-rejected filter-stat" data-filter="rejected">
+            <div class="card-body d-flex justify-content-between align-items-center p-3">
                 <div>
-                    <div class="stat-val" style="color:#dc2626;">{{ $stats['rejected'] }}</div>
-                    <div class="stat-lbl" style="color:#991b1b;">Rejetées</div>
+                    <div class="kpi-label">{{ __('Rejetées / Retours') }}</div>
+                    <h2 class="kpi-value mb-0">{{ $stats['rejected'] }}</h2>
+                    <div class="kpi-sub">{{ __('Annulées ou retournées') }}</div>
+                </div>
+                <div class="kpi-icon-box">
+                    <i class="ti ti-circle-x"></i>
                 </div>
             </div>
         </div>
@@ -445,47 +683,78 @@
 
 {{-- ── MAIN TABLE CARD ── --}}
 <div class="card border-0 shadow-lg" style="border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
-    <div class="card-header bg-white border-bottom-0 pb-0 pt-3 px-4">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-            <h5 class="mb-0 fw-bold">{{ __('Liste des Commandes') }}</h5>
-            <div class="d-flex gap-2 align-items-center flex-wrap">
-                <div class="input-group input-group-sm" style="max-width: 260px;">
-                    <span class="input-group-text bg-light border-end-0">
-                        <i class="ti ti-search text-muted"></i>
-                    </span>
-                    <input type="text" id="globalSearch" name="global_search_chassis_orders" class="form-control border-start-0" placeholder="{{ __('N° commande, CIN ou châssis') }}" autocomplete="off" inputmode="search" onfocus="this.removeAttribute('readonly')" readonly>
-                </div>
-                <div class="input-group input-group-sm" style="max-width: 300px;">
-                    <span class="input-group-text bg-light border-end-0">
-                        <i class="ti ti-calendar text-muted"></i>
-                    </span>
-                    <input type="date" id="dateFilterStart" class="form-control border-start-0" placeholder="Début">
-                    <span class="input-group-text bg-light border-start-0 border-end-0">→</span>
-                    <input type="date" id="dateFilterEnd" class="form-control border-start-0" placeholder="Fin">
-                    <button class="btn btn-sm btn-outline-secondary" type="button" id="clearDateFilter">
+    <div class="card-header orders-card-header">
+        {{-- Row 1: Primary Mode Tabs (Left) + Action Buttons (Right) --}}
+        <div class="orders-header-top">
+            <div class="order-mode-tabs" id="orderModeTabs">
+                <button type="button" class="order-mode-tab active-normal" data-mode="normal">
+                    <i class="ti ti-file-invoice"></i>
+                    <span>{{ __('Commandes Normales') }}</span>
+                    <span class="badge bg-light text-dark ms-1">{{ $stats['normal'] }}</span>
+                </button>
+                <button type="button" class="order-mode-tab" data-mode="avoir">
+                    <i class="ti ti-file-minus"></i>
+                    <span>{{ __('Factures d\'Avoir') }}</span>
+                    <span class="badge bg-secondary text-white ms-1" id="avoirTabBadge">{{ $stats['avoir'] }}</span>
+                </button>
+            </div>
+            <div class="orders-header-actions">
+                @if (in_array(Auth::user()->type, ['Owner', 'admin', 'super admin'], true) || Auth::user()->can('Manage Orders') || Auth::user()->can('Create Order'))
+                <button class="btn btn-primary btn-toolbar-action" id="openImportOrdersBtn" type="button">
+                    <i class="ti ti-file-import"></i>
+                    <span>{{ __('Importer Factures') }}</span>
+                </button>
+                @endif
+                <button class="btn btn-success btn-toolbar-action" id="exportFilteredBtn" type="button">
+                    <i class="ti ti-file-spreadsheet"></i>
+                    <span>{{ __('Exporter') }}</span>
+                </button>
+            </div>
+        </div>
+
+        {{-- Row 2: Search & Date Filters (Left) + Per-Page & Pagination (Right) --}}
+        <div class="orders-filter-bar">
+            <div class="orders-filter-left">
+                <div class="orders-search-box">
+                    <i class="ti ti-search search-icon"></i>
+                    <input type="text"
+                           id="globalSearch"
+                           name="global_search_chassis_orders"
+                           placeholder="{{ __('N° commande, client, CIN, châssis ou marque...') }}"
+                           autocomplete="off"
+                           inputmode="search"
+                           onfocus="this.removeAttribute('readonly')"
+                           readonly>
+                    <button type="button" class="search-clear-btn" id="clearGlobalSearch" title="{{ __('Effacer la recherche') }}">
                         <i class="ti ti-x"></i>
                     </button>
                 </div>
-                <div class="d-flex align-items-center gap-2 orders-pagination-toolbar" id="ordersPaginationToolbar">
-                    <select id="ordersPerPage" class="form-select form-select-sm" style="width: auto;" title="{{ __('Lignes par page') }}">
+
+                <div class="orders-date-box">
+                    <i class="ti ti-calendar text-muted" style="font-size:15px;"></i>
+                    <input type="date" id="dateFilterStart" title="{{ __('Date début') }}">
+                    <span class="text-muted small fw-bold">→</span>
+                    <input type="date" id="dateFilterEnd" title="{{ __('Date fin') }}">
+                    <button class="btn-clear-date" type="button" id="clearDateFilter" title="{{ __('Réinitialiser les dates') }}">
+                        <i class="ti ti-x" style="font-size:13px;"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="orders-pagination-toolbar" id="ordersPaginationToolbar">
+                <div class="orders-per-page-wrap">
+                    <span>{{ __('Afficher') }}</span>
+                    <select id="ordersPerPage" class="form-select form-select-sm" title="{{ __('Lignes par page') }}">
                         <option value="15">15</option>
                         <option value="25" selected>25</option>
                         <option value="50">50</option>
                         <option value="100">100</option>
                         <option value="all">{{ __('Tous') }}</option>
                     </select>
-                    <nav aria-label="{{ __('Pagination des commandes') }}">
-                        <ul class="pagination pagination-sm mb-0" id="ordersPagination"></ul>
-                    </nav>
                 </div>
-                @if (in_array(Auth::user()->type, ['Owner', 'admin', 'super admin'], true) || Auth::user()->can('Manage Orders') || Auth::user()->can('Create Order'))
-                <button class="btn btn-sm btn-primary" id="openImportOrdersBtn" type="button">
-                    <i class="ti ti-file-import me-1"></i>{{ __('Importer Factures') }}
-                </button>
-                @endif
-                <button class="btn btn-sm btn-success" id="exportFilteredBtn" type="button">
-                    <i class="ti ti-file-spreadsheet me-1"></i>{{ __('Exporter') }}
-                </button>
+                <nav aria-label="{{ __('Pagination des commandes') }}">
+                    <ul class="pagination pagination-sm mb-0" id="ordersPagination"></ul>
+                </nav>
             </div>
         </div>
     </div>
@@ -505,18 +774,42 @@
                     </tr>
                 </thead>
                 <tbody>
+                    @php $ssrNormalIdx = 0; @endphp
                     @forelse($orders as $order)
-                        <tr class="order-row status-{{ $order->status }}"
+                        @php
+                            $isAvoir = $order->is_avoir;
+                            $isReturned = $order->is_returned_to_stock;
+                            $hideOnInitialPaint = $isAvoir || ($ssrNormalIdx >= 25);
+                            if (!$isAvoir) { $ssrNormalIdx++; }
+                            $orderChassisList = $order->items->pluck('chassis_number')->filter()->implode(', ');
+                            $resolvedItems = [];
+                            $vehicleSearchParts = [];
+                            foreach ($order->items as $it) {
+                                $h = $it->resolveHierarchy($knownBrands ?? []);
+                                $resolvedItems[$it->id] = $h;
+                                $vehicleSearchParts[] = trim($h['brand'] . ' ' . $h['model'] . ' ' . $h['family']);
+                            }
+                            $vehicleSearchStr = strtolower(trim(implode(' ', array_filter($vehicleSearchParts))));
+                        @endphp
+                        <tr class="order-row status-{{ $order->status }} {{ $isAvoir ? 'is-avoir-row' : '' }}"
+                            @if($hideOnInitialPaint) style="display:none;" @endif
+                            data-is-avoir="{{ $isAvoir ? '1' : '0' }}"
                             data-status="{{ $order->status }}"
                             data-order-number="{{ $order->order_number }}"
                             data-customer-name="{{ strtolower($order->customer_name ?? '') }}"
                             data-doc-number="{{ strtolower($order->doc_number ?? '') }}"
                             data-chassis="{{ strtolower($order->items->pluck('chassis_number')->implode(' ')) }}"
+                            data-vehicle="{{ $vehicleSearchStr }}"
                             data-total="{{ $order->total_price }}"
                             data-date="{{ $order->created_at->format('Y-m-d') }}">
                             <td>
                                 <div class="order-num">{{ $order->order_number }}</div>
-                                <small class="text-muted">{{ $order->items->count() }} article(s)</small>
+                                @if($isAvoir && $order->display_credit_note_number)
+                                    <div class="mt-1">
+                                        <span class="badge" style="background:#7c3aed;font-size:10px;">{{ $order->display_credit_note_number }}</span>
+                                    </div>
+                                @endif
+                                <small class="text-muted d-block">{{ $order->items->count() }} article(s)</small>
                             </td>
                             <td>
                                 @if($order->customer_name)
@@ -536,10 +829,41 @@
                             </td>
                             <td>
                                 @foreach($order->items as $item)
-                                    <div style="margin-bottom: 4px;">
-                                        <div style="font-size:10px;color:#666; margin-bottom: 2px;">{{ $item->brand_name }} → {{ $item->model_name }}</div>
+                                    @php
+                                        $h = $resolvedItems[$item->id] ?? $item->resolveHierarchy($knownBrands ?? []);
+                                        $hierParts = [];
+                                        if ($h['brand'] !== '')  $hierParts[] = ['cls' => 'hier-brand',  'label' => 'Marque',  'val' => $h['brand']];
+                                        if ($h['model'] !== '')  $hierParts[] = ['cls' => 'hier-model',  'label' => 'Modèle',  'val' => $h['model']];
+                                        if ($h['family'] !== '') $hierParts[] = ['cls' => 'hier-family', 'label' => 'Famille', 'val' => $h['family']];
+                                    @endphp
+                                    <div style="margin-bottom: 6px;">
+                                        @if(!empty($hierParts))
+                                            <div class="item-hierarchy-path">
+                                                @foreach($hierParts as $hpIdx => $hp)
+                                                    @if($hpIdx > 0)<span class="hier-sep">→</span>@endif
+                                                    <span class="hier-pill {{ $hp['cls'] }}" title="{{ $hp['label'] }}">{{ $hp['val'] }}</span>
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                        @php
+                                            $normChKey = mb_strtolower(preg_replace('/[\x{00A0}\s]+/u', '', trim((string) ($item->chassis_number ?? ''))));
+                                            $chOccCount = $normChKey !== '' ? ($chassisOccurrenceMap[$normChKey] ?? 1) : 1;
+                                        @endphp
                                         <div class="d-flex align-items-center gap-1 flex-wrap">
-                                            <span class="item-chip"><i class="ti ti-key" style="font-size:9px;"></i>{{ $item->chassis_number }}</span>
+                                            @if(!empty($item->chassis_number))
+                                                <span class="item-chip clickable-chassis"
+                                                      onclick="openChassisHistory(@js($item->chassis_number))"
+                                                      title="{{ __('Cliquer pour voir l\'historique complet de ce châssis') }}">
+                                                    <i class="ti ti-history me-1" style="font-size:10px;"></i>{{ $item->chassis_number }}
+                                                </span>
+                                                @if($chOccCount > 1)
+                                                    <button type="button" class="history-count-badge"
+                                                            onclick="openChassisHistory(@js($item->chassis_number))"
+                                                            title="{{ __('Ce châssis apparaît dans :n factures / avoirs — cliquer pour l\'historique', ['n' => $chOccCount]) }}">
+                                                        <i class="ti ti-timeline" style="font-size:10px;"></i>{{ $chOccCount }}× {{ __('Historique') }}
+                                                    </button>
+                                                @endif
+                                            @endif
                                             <span class="price-chip">{{ \App\Models\Utility::priceFormat($item->price) }}</span>
                                         </div>
                                     </div>
@@ -553,14 +877,30 @@
                                 @if(($order->discount ?? 0) > 0)
                                     <div class="tva-note text-danger">- {{ \App\Models\Utility::priceFormat($order->discount) }}</div>
                                 @endif
+                                @if(($orderDebtMap[$order->id] ?? 0) > 0)
+                                    <div class="mt-1">
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle" style="font-size:10px;" title="{{ __('Crédit client synchronisé') }}">
+                                            <i class="ti ti-wallet me-1"></i>{{ __('Reste dû:') }} {{ number_format($orderDebtMap[$order->id], 2, ',', ' ') }} MAD
+                                        </span>
+                                    </div>
+                                @endif
                             </td>
                             <td>
-                                @if($order->status == 'pending')
+                                @if($isAvoir)
+                                    <span class="status-pill pill-avoir"><span class="dot"></span>Facture d'Avoir</span>
+                                @elseif($isReturned)
+                                    <span class="status-pill pill-rejected"><span class="dot"></span>Retour Stock</span>
+                                @elseif($order->status == 'pending')
                                     <span class="status-pill pill-pending"><span class="dot"></span>En attente</span>
                                 @elseif($order->status == 'validated')
                                     <span class="status-pill pill-validated"><span class="dot"></span>Validée</span>
                                 @elseif($order->status == 'rejected')
                                     <span class="status-pill pill-rejected"><span class="dot"></span>Rejetée</span>
+                                @endif
+                                @if($order->display_return_justification)
+                                    <div class="small text-muted mt-1" style="max-width:190px;font-size:11px;line-height:1.25;" title="{{ $order->display_return_justification }}">
+                                        <i class="ti ti-note me-1"></i>{{ \Illuminate\Support\Str::limit($order->display_return_justification, 52) }}
+                                    </div>
                                 @endif
                             </td>
                             <td>
@@ -581,6 +921,17 @@
                                     <button class="btn btn-sm btn-outline-warning edit-validated-order-btn"
                                             data-id="{{ $order->id }}" data-bs-toggle="tooltip" title="{{ __('Modifier') }}">
                                         <i class="ti ti-pencil"></i>
+                                    </button>
+                                    @endif
+                                    @if(!$isReturned && (\Auth::user()->type == 'Owner' || \Auth::user()->can('Validate Orders') || \Auth::user()->can('Manage Orders')))
+                                    <button class="btn btn-sm btn-outline-primary return-stock-order-btn"
+                                            data-id="{{ $order->id }}"
+                                            data-order-number="{{ $order->order_number }}"
+                                            data-customer="{{ $order->customer_name ?? '—' }}"
+                                            data-chassis="{{ $orderChassisList }}"
+                                            data-bs-toggle="tooltip"
+                                            title="{{ __('Retour en stock / Facture d\'avoir') }}">
+                                        <i class="ti ti-arrow-back-up"></i>
                                     </button>
                                     @endif
                                     <button class="btn btn-sm btn-outline-info view-order-btn"
@@ -912,6 +1263,94 @@
     </div>
 </div>
 
+<!-- Return to Stock / Facture d'Avoir Modal -->
+<div class="modal fade" id="returnToStockModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 14px; overflow: hidden;">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white mb-0">
+                    <i class="ti ti-arrow-back-up me-2 text-warning"></i>{{ __('Retour en stock / Facture d\'Avoir') }}
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <input type="hidden" id="returnOrderId" value="">
+                <div class="p-3 rounded bg-light border mb-3 small">
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">{{ __('Facture :') }}</span>
+                        <strong class="order-num" id="returnOrderNumberLabel">—</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">{{ __('Client :') }}</span>
+                        <strong id="returnOrderCustomerLabel">—</strong>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <span class="text-muted">{{ __('Châssis :') }}</span>
+                        <strong class="font-monospace text-primary" id="returnOrderChassisLabel">—</strong>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">{{ __('Emplacement de retour dans /brands') }}</label>
+                    <select id="returnOrderLocation" class="form-select form-select-sm">
+                        <option value="SHOW-ROOM" selected>SHOW-ROOM</option>
+                        <option value="DEPOT">DEPOT</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label for="returnOrderJustification" class="form-label fw-semibold small">
+                        {{ __('Justification / Motif du retour') }} <span class="text-danger">*</span>
+                    </label>
+                    <textarea id="returnOrderJustification" class="form-control" rows="3"
+                              placeholder="{{ __('Ex: Annulation client, échange de modèle, erreur de châssis...') }}" required></textarea>
+                    <div id="returnOrderError" class="text-danger small mt-1 d-none"></div>
+                </div>
+
+                <div class="d-grid gap-2 mt-3">
+                    <button type="button" class="btn btn-warning text-dark fw-bold py-2" id="btnSubmitReturnStock">
+                        <i class="ti ti-package-import me-1"></i>{{ __('Retour en stock (avec justification)') }}
+                    </button>
+                    <button type="button" class="btn text-white fw-bold py-2" id="btnSubmitFactureAvoir" style="background: linear-gradient(135deg, #7c3aed 0%, #a855f7 100%);">
+                        <i class="ti ti-file-minus me-1"></i>{{ __('Retour en stock — Facture d\'Avoir') }}
+                    </button>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Annuler') }}</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Chassis Complete Traceability / History Modal -->
+<div class="modal fade" id="chassisHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header text-white" style="background: linear-gradient(135deg, #1e293b 0%, #334155 100%);">
+                <h5 class="modal-title text-white fw-bold d-flex align-items-center gap-2">
+                    <i class="ti ti-history"></i>
+                    <span>{{ __('Historique Complet du Châssis') }}</span>
+                    <span class="badge bg-warning text-dark font-monospace" id="chHistNumber">—</span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4" id="chHistBody">
+                <div class="text-center py-5 text-muted">
+                    <div class="spinner-border text-primary mb-2" role="status"></div>
+                    <div>{{ __('Chargement de l\'historique...') }}</div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2 d-flex justify-content-between">
+                <a href="{{ route('flux-financier.index') }}" class="btn btn-outline-primary btn-sm" id="chHistFluxLink" target="_blank">
+                    <i class="ti ti-cash me-1"></i>{{ __('Voir dans Flux Financier') }}
+                </a>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ __('Fermer') }}</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @endsection
 
 @push('script-page')
@@ -920,11 +1359,26 @@
 
     // Defensive: browsers/password managers may autofill login/email into the search box; clear it.
     const globalSearchInput = document.getElementById('globalSearch');
+    const clearGlobalSearchBtn = document.getElementById('clearGlobalSearch');
+    function syncClearSearchBtn() {
+        if (clearGlobalSearchBtn && globalSearchInput) {
+            clearGlobalSearchBtn.style.display = globalSearchInput.value.trim() ? 'inline-flex' : 'none';
+        }
+    }
+    clearGlobalSearchBtn?.addEventListener('click', function() {
+        if (globalSearchInput) {
+            globalSearchInput.value = '';
+            syncClearSearchBtn();
+            applyFilters();
+            globalSearchInput.focus();
+        }
+    });
     function sanitizeSearchInput() {
         if (globalSearchInput && globalSearchInput.value.includes('@')) {
             globalSearchInput.value = '';
             applyFilters();
         }
+        syncClearSearchBtn();
     }
     ['focus','input','change','blur','click'].forEach(evt => globalSearchInput?.addEventListener(evt, sanitizeSearchInput));
     // Remove the temporary readonly attribute after a short delay so user can type
@@ -1065,7 +1519,10 @@
         renderPage();
     });
 
-    // ── Apply all filters and update totals ──
+    // ── Apply all filters (Normal vs Avoir mode + KPI status + Date + Search) and update totals ──
+    let activeOrderMode = 'normal'; // 'normal' | 'avoir'
+    let activeStatusFilter = 'all'; // 'all' | 'pending' | 'validated' | 'rejected'
+
     function applyFilters() {
         let search = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
         // If a browser/password manager autofilled an email, ignore it.
@@ -1080,16 +1537,27 @@
 
         document.querySelectorAll('#orders-table tbody tr.order-row').forEach(row => {
             let show = true;
-            const rowDate = parseOrderDate(row);
+            const rowIsAvoir = row.dataset.isAvoir === '1';
+            const rowStatus  = row.dataset.status || '';
+            const rowDate    = parseOrderDate(row);
+
+            // Normal vs Factures d'Avoir separation
+            if (activeOrderMode === 'normal' && rowIsAvoir) show = false;
+            if (activeOrderMode === 'avoir' && !rowIsAvoir) show = false;
+
+            // KPI status card filter (applied on Normal tab)
+            if (show && activeOrderMode === 'normal' && activeStatusFilter !== 'all') {
+                if (rowStatus !== activeStatusFilter) show = false;
+            }
 
             // Range filter
-            if (range.start && range.end && rowDate) {
+            if (show && range.start && range.end && rowDate) {
                 if (rowDate < range.start || rowDate > range.end) show = false;
             }
 
             // Date inputs filter (overrides range if set)
-            if (dateStart && rowDate && rowDate < dateStart) show = false;
-            if (dateEnd && rowDate && rowDate > dateEnd) show = false;
+            if (show && dateStart && rowDate && rowDate < dateStart) show = false;
+            if (show && dateEnd && rowDate && rowDate > dateEnd) show = false;
 
             // Text search
             if (show && search) {
@@ -1097,7 +1565,8 @@
                 const customer = (row.dataset.customerName || '').toLowerCase();
                 const doc = (row.dataset.docNumber || '').toLowerCase();
                 const chassis = (row.dataset.chassis || '').toLowerCase();
-                if (!orderNum.includes(search) && !customer.includes(search) && !doc.includes(search) && !chassis.includes(search)) {
+                const vehicle = (row.dataset.vehicle || '').toLowerCase();
+                if (!orderNum.includes(search) && !customer.includes(search) && !doc.includes(search) && !chassis.includes(search) && !vehicle.includes(search)) {
                     show = false;
                 }
             }
@@ -1115,6 +1584,116 @@
         document.getElementById('filteredCount').textContent = visibleCount;
         document.getElementById('filteredTotal').textContent = visibleTotal.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MAD';
     }
+
+    // Normal vs Facture d'Avoir big tab switcher
+    document.querySelectorAll('#orderModeTabs .order-mode-tab').forEach(tabBtn => {
+        tabBtn.addEventListener('click', function() {
+            activeOrderMode = this.dataset.mode || 'normal';
+            document.querySelectorAll('#orderModeTabs .order-mode-tab').forEach(b => {
+                b.classList.remove('active-normal', 'active-avoir');
+            });
+            this.classList.add(activeOrderMode === 'avoir' ? 'active-avoir' : 'active-normal');
+            applyFilters();
+        });
+    });
+
+    // Top KPI card click filter
+    document.querySelectorAll('.filter-stat').forEach(card => {
+        card.addEventListener('click', function() {
+            activeStatusFilter = this.dataset.filter || 'all';
+            document.querySelectorAll('.filter-stat').forEach(c => c.classList.remove('active-kpi'));
+            this.classList.add('active-kpi');
+            if (activeOrderMode !== 'normal') {
+                const normalTab = document.querySelector('#orderModeTabs .order-mode-tab[data-mode="normal"]');
+                if (normalTab) normalTab.click();
+                return;
+            }
+            applyFilters();
+        });
+    });
+
+    // Return to Stock / Facture d'Avoir modal handler
+    (function() {
+        const modalEl   = document.getElementById('returnToStockModal');
+        const idInp     = document.getElementById('returnOrderId');
+        const numLbl    = document.getElementById('returnOrderNumberLabel');
+        const custLbl   = document.getElementById('returnOrderCustomerLabel');
+        const chLbl     = document.getElementById('returnOrderChassisLabel');
+        const locSel    = document.getElementById('returnOrderLocation');
+        const justInp   = document.getElementById('returnOrderJustification');
+        const errDiv    = document.getElementById('returnOrderError');
+        const btnStock  = document.getElementById('btnSubmitReturnStock');
+        const btnAvoir  = document.getElementById('btnSubmitFactureAvoir');
+        if (!modalEl) return;
+
+        document.querySelectorAll('.return-stock-order-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                idInp.value = this.dataset.id;
+                numLbl.textContent = this.dataset.orderNumber || '—';
+                custLbl.textContent = this.dataset.customer || '—';
+                chLbl.textContent = this.dataset.chassis || '—';
+                justInp.value = '';
+                errDiv.classList.add('d-none');
+                if (modalEl.parentNode !== document.body) document.body.appendChild(modalEl);
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            });
+        });
+
+        function submitReturn(returnType) {
+            const orderId = idInp.value;
+            const justification = (justInp.value || '').trim();
+            if (justification.length < 3) {
+                errDiv.textContent = '{{ __("Veuillez saisir une justification (au moins 3 caractères).") }}';
+                errDiv.classList.remove('d-none');
+                justInp.focus();
+                return;
+            }
+            const confirmMsg = returnType === 'avoir'
+                ? '{{ __("Confirmer la création d\'une Facture d\'Avoir et le retour du châssis en stock (/brands) ?") }}'
+                : '{{ __("Confirmer le retour de ce véhicule en stock (/brands) avec cette justification ?") }}';
+            if (!confirm(confirmMsg)) return;
+
+            errDiv.classList.add('d-none');
+            btnStock.disabled = true;
+            btnAvoir.disabled = true;
+
+            fetch(`/chassis-orders/${orderId}/return-to-stock`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({
+                    return_type: returnType,
+                    justification: justification,
+                    location: locSel.value || 'SHOW-ROOM'
+                })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                    show_toastr('Success', data.message, 'success');
+                    setTimeout(() => location.reload(), 900);
+                } else {
+                    btnStock.disabled = false;
+                    btnAvoir.disabled = false;
+                    errDiv.textContent = data.message || '{{ __("Erreur lors de l\'opération.") }}';
+                    errDiv.classList.remove('d-none');
+                }
+            })
+            .catch(() => {
+                btnStock.disabled = false;
+                btnAvoir.disabled = false;
+                errDiv.textContent = '{{ __("Erreur réseau.") }}';
+                errDiv.classList.remove('d-none');
+            });
+        }
+
+        btnStock?.addEventListener('click', () => submitReturn('return_stock'));
+        btnAvoir?.addEventListener('click', () => submitReturn('avoir'));
+    })();
 
     document.getElementById('dateFilterStart')?.addEventListener('change', applyFilters);
     document.getElementById('dateFilterEnd')?.addEventListener('change', applyFilters);
@@ -1223,8 +1802,16 @@
         .then(r => r.json())
         .then(data => {
             const order = data.order;
+            const debt  = data.debt || null;
             const canEditItemDetails = order.status === 'pending';
             deletedItemIds = [];
+
+            const orderTotalRaw = parseFloat(order.total_price || 0);
+            const orderDiscount = parseFloat(order.discount || 0);
+            const orderNetTotal = Math.max(0, orderTotalRaw - orderDiscount);
+            const initialPaid   = debt ? Math.min(orderNetTotal, Math.max(0, parseFloat(debt.paid_amount || 0))) : orderNetTotal;
+            const initialRem    = Math.max(0, orderNetTotal - initialPaid);
+
             let html = `
                 <div class="row mb-3">
                     <div class="col-md-6">
@@ -1255,6 +1842,41 @@
                     <label class="form-label">{{ __('Remise') }}</label>
                     <input type="number" class="form-control" id="edit_discount" value="${order.discount || 0}" min="0" step="0.01">
                 </div>
+
+                <!-- Paiement & Crédit Client (synchronisé avec "Argent dû par les clients") -->
+                <div class="p-3 mb-3 rounded-3 border" style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-color: #fcd34d !important;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <div class="fw-bold text-dark d-flex align-items-center gap-1" style="font-size:13px;">
+                            <i class="ti ti-wallet text-warning"></i>
+                            <span>{{ __('Paiement & Crédit Client') }}</span>
+                            ${debt ? '<span class="badge bg-warning text-dark ms-1">{{ __("Lié au Crédit Client") }}</span>' : ''}
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-xs btn-success py-0 px-2" style="font-size:11px;" id="btnEditPayFull">
+                                <i class="ti ti-check me-1"></i>{{ __('Payé 100%') }}
+                            </button>
+                            <button type="button" class="btn btn-xs btn-outline-danger py-0 px-2" style="font-size:11px;" id="btnEditPayNone">
+                                <i class="ti ti-clock me-1"></i>{{ __('Tout en crédit') }}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1">{{ __('Total Net (MAD)') }}</label>
+                            <input type="text" class="form-control form-control-sm fw-bold bg-white" id="edit_net_total_display" value="${orderNetTotal.toFixed(2)}" readonly>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1 text-success">{{ __('Montant Payé (MAD)') }}</label>
+                            <input type="number" class="form-control form-control-sm fw-bold border-success" id="edit_paid_amount" value="${initialPaid.toFixed(2)}" min="0" step="0.01">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold mb-1 text-danger">{{ __('Reste à Payer / Crédit (MAD)') }}</label>
+                            <input type="number" class="form-control form-control-sm fw-bold border-danger text-danger" id="edit_remaining_amount" value="${initialRem.toFixed(2)}" min="0" step="0.01">
+                        </div>
+                    </div>
+                    <div class="mt-2 small" id="editPaymentSyncNotice"></div>
+                </div>
+
                 <div class="mb-3">
                     <label class="form-label">{{ __('Notes') }}</label>
                     <textarea class="form-control" id="edit_notes" rows="2">${order.notes || ''}</textarea>
@@ -1284,6 +1906,75 @@
             }
             document.getElementById('editOrderBody').innerHTML = html;
 
+            // Live bi-directional calculation for Total Net <-> Montant Payé <-> Reste à Payer
+            function getCurrentEditNetTotal() {
+                let sum = 0;
+                document.querySelectorAll('#editItemsTbody .edit-item-price').forEach(inp => {
+                    sum += parseFloat(inp.value) || 0;
+                });
+                const disc = parseFloat(document.getElementById('edit_discount')?.value) || 0;
+                return Math.max(0, +(sum - disc).toFixed(2));
+            }
+            function updatePaymentNotice(paid, rem) {
+                const notice = document.getElementById('editPaymentSyncNotice');
+                if (!notice) return;
+                if (rem > 0.005) {
+                    notice.innerHTML = `<span class="text-danger fw-semibold"><i class="ti ti-alert-circle me-1"></i>Reste dû de ${rem.toLocaleString('fr-FR', {minimumFractionDigits:2, maximumFractionDigits:2})} MAD → sera synchronisé automatiquement dans <strong>Argent dû par les clients</strong>.</span>`;
+                } else {
+                    notice.innerHTML = `<span class="text-success fw-semibold"><i class="ti ti-circle-check me-1"></i>Commande réglée à 100% (0,00 MAD de crédit client).</span>`;
+                }
+            }
+            function recalcFromPaid(clampToTotal = true) {
+                const total = getCurrentEditNetTotal();
+                const netEl = document.getElementById('edit_net_total_display');
+                const paidEl = document.getElementById('edit_paid_amount');
+                const remEl = document.getElementById('edit_remaining_amount');
+                if (netEl) netEl.value = total.toFixed(2);
+                let paid = parseFloat(paidEl?.value);
+                if (isNaN(paid) || paid < 0) paid = 0;
+                if (clampToTotal && paid > total) {
+                    paid = total;
+                    if (paidEl) paidEl.value = paid.toFixed(2);
+                }
+                const rem = Math.max(0, +(total - paid).toFixed(2));
+                if (remEl) remEl.value = rem.toFixed(2);
+                updatePaymentNotice(paid, rem);
+            }
+            function recalcFromRemaining() {
+                const total = getCurrentEditNetTotal();
+                const netEl = document.getElementById('edit_net_total_display');
+                const paidEl = document.getElementById('edit_paid_amount');
+                const remEl = document.getElementById('edit_remaining_amount');
+                if (netEl) netEl.value = total.toFixed(2);
+                let rem = parseFloat(remEl?.value);
+                if (isNaN(rem) || rem < 0) rem = 0;
+                if (rem > total) {
+                    rem = total;
+                    if (remEl) remEl.value = rem.toFixed(2);
+                }
+                const paid = Math.max(0, +(total - rem).toFixed(2));
+                if (paidEl) paidEl.value = paid.toFixed(2);
+                updatePaymentNotice(paid, rem);
+            }
+
+            document.getElementById('edit_paid_amount')?.addEventListener('input', () => recalcFromPaid(false));
+            document.getElementById('edit_paid_amount')?.addEventListener('blur', () => recalcFromPaid(true));
+            document.getElementById('edit_remaining_amount')?.addEventListener('input', recalcFromRemaining);
+            document.getElementById('edit_discount')?.addEventListener('input', () => recalcFromPaid(true));
+            document.getElementById('editItemsTbody')?.addEventListener('input', function(e) {
+                if (e.target.classList.contains('edit-item-price')) recalcFromPaid(true);
+            });
+            document.getElementById('btnEditPayFull')?.addEventListener('click', function() {
+                const total = getCurrentEditNetTotal();
+                document.getElementById('edit_paid_amount').value = total.toFixed(2);
+                recalcFromPaid(true);
+            });
+            document.getElementById('btnEditPayNone')?.addEventListener('click', function() {
+                document.getElementById('edit_paid_amount').value = '0.00';
+                recalcFromPaid(true);
+            });
+            updatePaymentNotice(initialPaid, initialRem);
+
             document.getElementById('addEditItemRowBtn')?.addEventListener('click', function() {
                 document.getElementById('editItemsTbody').insertAdjacentHTML('beforeend', buildEditItemRow({}, true, true));
             });
@@ -1296,6 +1987,7 @@
                     deletedItemIds.push(parseInt(itemId));
                 }
                 row.remove();
+                recalcFromPaid(true);
             });
         });
     }
@@ -1421,6 +2113,7 @@
                 doc_type: document.getElementById('edit_doc_type').value,
                 doc_number: document.getElementById('edit_doc_number').value,
                 discount: parseFloat(document.getElementById('edit_discount').value) || 0,
+                paid_amount: document.getElementById('edit_paid_amount') ? (parseFloat(document.getElementById('edit_paid_amount').value) || 0) : null,
                 notes: document.getElementById('edit_notes').value,
                 items: items,
                 deleted_item_ids: deletedItemIds,
@@ -1432,7 +2125,8 @@
             if (data.success) {
                 bootstrap.Modal.getInstance(document.getElementById('editOrderModal')).hide();
                 show_toastr('Success', data.message, 'success');
-                setTimeout(() => location.reload(), 1000);
+                loadChassisDebtSummary();
+                setTimeout(() => location.reload(), 900);
             } else {
                 show_toastr('Error', data.message, 'error');
             }
@@ -1964,6 +2658,142 @@
             });
         });
     })();
+
+    // ── Chassis Full Traceability / History Modal ──
+    window.openChassisHistory = function(chassisNumber) {
+        if (!chassisNumber) return;
+        const modalEl = document.getElementById('chassisHistoryModal');
+        const bodyEl  = document.getElementById('chHistBody');
+        const numEl   = document.getElementById('chHistNumber');
+        const fluxLnk = document.getElementById('chHistFluxLink');
+
+        numEl.textContent = chassisNumber;
+        if (fluxLnk) {
+            fluxLnk.href = '{{ route("flux-financier.index") }}?search=' + encodeURIComponent(chassisNumber);
+        }
+        bodyEl.innerHTML = `<div class="text-center py-5 text-muted"><div class="spinner-border text-primary mb-2"></div><div>Chargement de l'historique...</div></div>`;
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+        const fmt = v => Number(v || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' DH';
+
+        fetch('{{ route("chassis-orders.chassis-history") }}?chassis=' + encodeURIComponent(chassisNumber), {
+            headers: { 'Accept': 'application/json' }
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (!data.success) {
+                bodyEl.innerHTML = `<div class="alert alert-danger">${esc(data.message || 'Erreur')}</div>`;
+                return;
+            }
+
+            let html = '';
+
+            // 1. Current /brands Stock Status Banner
+            if (data.stock && data.stock.in_stock) {
+                html += `
+                    <div class="alert alert-success d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+                        <div>
+                            <i class="ti ti-package me-1 fw-bold"></i>
+                            <strong>En stock actuellement (/brands)</strong> — ${esc(data.stock.path || '')}
+                        </div>
+                        <div>
+                            <span class="badge bg-success">${esc(data.stock.location || 'DEPOT')}</span>
+                            ${data.stock.date ? `<span class="badge bg-light text-dark border ms-1">${esc(data.stock.date)}</span>` : ''}
+                        </div>
+                    </div>`;
+            } else {
+                html += `
+                    <div class="alert alert-secondary d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+                        <div><i class="ti ti-check me-1"></i><strong>Hors stock (/brands)</strong> — Véhicule vendu / sorti du stock.</div>
+                        <span class="badge bg-dark">${(data.events || []).length} événement(s)</span>
+                    </div>`;
+            }
+
+            // 2. Chronological Orders / Avoirs / Returns Timeline
+            html += `<h6 class="fw-bold text-uppercase text-muted mb-3" style="font-size:11px;letter-spacing:.6px;"><i class="ti ti-timeline me-1"></i>Parcours Chronologique (Ventes, Avoirs &amp; Retours)</h6>`;
+            if (!data.events || data.events.length === 0) {
+                html += `<div class="text-muted small mb-4">Aucune commande enregistrée pour ce châssis.</div>`;
+            } else {
+                html += `<div class="ch-timeline mb-4">`;
+                data.events.forEach((ev, idx) => {
+                    let dotCls = 'dot-sale';
+                    let typeBadge = '<span class="badge bg-success">Vente Normale</span>';
+                    if (ev.event_type === 'avoir') {
+                        dotCls = 'dot-avoir';
+                        typeBadge = `<span class="badge" style="background:#7c3aed;">Facture d'Avoir${ev.credit_note_number ? ' (' + esc(ev.credit_note_number) + ')' : ''}</span>`;
+                    } else if (ev.event_type === 'return_stock') {
+                        dotCls = 'dot-return';
+                        typeBadge = '<span class="badge bg-warning text-dark">Retour en Stock</span>';
+                    } else if (ev.event_type === 'rejected') {
+                        dotCls = 'dot-reject';
+                        typeBadge = '<span class="badge bg-danger">Rejetée</span>';
+                    }
+
+                    const statusLabel = ev.status === 'validated'
+                        ? '<span class="badge bg-success-subtle text-success border border-success-subtle">Validée</span>'
+                        : (ev.status === 'pending'
+                            ? '<span class="badge bg-warning-subtle text-warning border border-warning-subtle">En attente</span>'
+                            : '<span class="badge bg-danger-subtle text-danger border border-danger-subtle">Rejetée</span>');
+
+                    html += `
+                        <div class="ch-timeline-item">
+                            <span class="ch-timeline-dot ${dotCls}"></span>
+                            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-1">
+                                <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <span class="badge bg-dark">Étape ${idx + 1}</span>
+                                    <strong class="fs-6">${esc(ev.order_number)}</strong>
+                                    ${typeBadge}
+                                    ${statusLabel}
+                                </div>
+                                <div class="text-end">
+                                    <div class="fw-bold text-dark">${fmt(ev.total_price)}</div>
+                                    <small class="text-muted">${esc(ev.date)}</small>
+                                </div>
+                            </div>
+                            <div class="small text-dark mb-1">
+                                <i class="ti ti-user me-1 text-muted"></i><strong>${esc(ev.customer_name)}</strong>
+                                ${ev.doc_number ? `<span class="badge bg-light text-dark border ms-1">${esc(ev.doc_type || 'CIN')}: ${esc(ev.doc_number)}</span>` : ''}
+                            </div>
+                            ${ev.vehicle_path ? `<div class="small text-muted mb-1"><i class="ti ti-motorbike me-1"></i>${esc(ev.vehicle_path)}</div>` : ''}
+                            ${ev.justification ? `<div class="small text-primary mt-1"><i class="ti ti-note me-1"></i><strong>Justification :</strong> ${esc(ev.justification)}</div>` : ''}
+                            ${ev.notes && !ev.justification ? `<div class="small text-muted mt-1"><i class="ti ti-info-circle me-1"></i>${esc(ev.notes)}</div>` : ''}
+                            ${ev.invoice_url ? `
+                                <div class="mt-2 d-flex gap-2 flex-wrap">
+                                    <a href="${ev.invoice_url}" target="_blank" class="btn btn-xs btn-outline-warning py-0 px-2" style="font-size:11px;"><i class="ti ti-file-invoice me-1"></i>Facture Archivage</a>
+                                    <a href="${ev.simple_invoice_url}" target="_blank" class="btn btn-xs btn-outline-success py-0 px-2" style="font-size:11px;"><i class="ti ti-file-invoice me-1"></i>Facture Client</a>
+                                </div>` : ''}
+                        </div>`;
+                });
+                html += `</div>`;
+            }
+
+            // 3. Linked /flux-financier Movements
+            html += `<h6 class="fw-bold text-uppercase text-muted mb-2" style="font-size:11px;letter-spacing:.6px;"><i class="ti ti-cash me-1"></i>Mouvements Flux Financier liés</h6>`;
+            if (!data.flows || data.flows.length === 0) {
+                html += `<div class="small text-muted">Aucun mouvement synchronisé dans /flux-financier pour ce châssis. Cliquez sur <strong>Synchroniser Commandes</strong> dans Flux Financier.</div>`;
+            } else {
+                html += `<div class="table-responsive"><table class="table table-sm table-bordered mb-0" style="font-size:12px;">
+                    <thead class="table-light"><tr><th>Date</th><th>Désignation</th><th>Mode</th><th class="text-end">Montant</th></tr></thead><tbody>`;
+                data.flows.forEach(f => {
+                    const cls = f.type === 'recette' ? 'text-success' : 'text-danger';
+                    const sign = f.type === 'recette' ? '+' : '-';
+                    html += `<tr>
+                        <td>${esc(f.date)}</td>
+                        <td>${esc(f.designation)}</td>
+                        <td><span class="badge bg-light text-dark border">${esc(f.payment_mode)}</span></td>
+                        <td class="text-end fw-bold ${cls}">${sign}${fmt(f.amount)}</td>
+                    </tr>`;
+                });
+                html += `</tbody></table></div>`;
+            }
+
+            bodyEl.innerHTML = html;
+        })
+        .catch(() => {
+            bodyEl.innerHTML = `<div class="alert alert-danger">Erreur réseau lors du chargement de l'historique.</div>`;
+        });
+    };
 
     // Initialize totals and filters on load
     applyFilters();

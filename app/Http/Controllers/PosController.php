@@ -687,37 +687,57 @@ class PosController extends Controller
     public function searchChassis(Request $request)
     {
         try {
-            $query = trim($request->get('q', ''));
+            $query = trim((string) $request->get('q', ''));
 
-            if (strlen($query) < 1) {
+            if (mb_strlen($query) < 1) {
                 return response()->json(['results' => []]);
             }
 
-            $rows = \App\Models\ChassisNumber::where('chassis_number', 'LIKE', "%{$query}%")
-                ->limit(20)
+            $tokens = array_values(array_filter(preg_split('/\s+/', $query)));
+
+            $q = \DB::table('chassis_numbers as cn')
+                ->leftJoin('product_variants as pv', 'pv.id', '=', 'cn.variant_id')
+                ->leftJoin('product_categories as pc', 'pc.id', '=', 'pv.category_id')
+                ->leftJoin('brands as b', 'b.id', '=', 'pc.brand_id')
+                ->select(
+                    'cn.id',
+                    'cn.chassis_number',
+                    'cn.variant_id',
+                    'cn.location',
+                    'pv.name as family_name',
+                    'pv.price as variant_price',
+                    'pc.name as model_name',
+                    'b.name as brand_name'
+                );
+
+            foreach ($tokens as $tk) {
+                $like = '%' . $tk . '%';
+                $q->where(function ($sub) use ($like) {
+                    $sub->where('cn.chassis_number', 'LIKE', $like)
+                        ->orWhere('b.name', 'LIKE', $like)
+                        ->orWhere('pc.name', 'LIKE', $like)
+                        ->orWhere('pv.name', 'LIKE', $like)
+                        ->orWhere('pv.reference', 'LIKE', $like);
+                });
+            }
+
+            $rows = $q->orderByRaw('CASE WHEN cn.chassis_number LIKE ? THEN 0 ELSE 1 END', ['%' . $query . '%'])
+                ->orderBy('b.name')
+                ->orderBy('pc.name')
+                ->orderBy('pv.name')
+                ->limit(40)
                 ->get();
 
-            $results = $rows->map(function ($chassis) {
-                // Load relations manually to avoid eager-loading chain errors
-                $variant  = $chassis->variant_id
-                            ? \App\Models\ProductVariant::find($chassis->variant_id)
-                            : null;
-                $category = $variant && $variant->category_id
-                            ? \App\Models\ProductCategorie::find($variant->category_id)
-                            : null;
-                $brand    = $category && $category->brand_id
-                            ? \App\Models\Brand::find($category->brand_id)
-                            : null;
-
+            $results = $rows->map(function ($row) {
                 return [
-                    'id'             => $chassis->id,
-                    'chassis_number' => $chassis->chassis_number,
-                    'variant_id'     => $chassis->variant_id,
-                    'family_name'    => $variant  ? $variant->name  : '',
-                    'model_name'     => $category ? $category->name : '',
-                    'brand_name'     => $brand    ? $brand->name    : '',
-                    'location'       => $chassis->location ?? 'DEPOT',
-                    'price'          => $variant  ? (float)($variant->price ?? 0) : 0,
+                    'id'             => $row->id,
+                    'chassis_number' => $row->chassis_number,
+                    'variant_id'     => $row->variant_id,
+                    'family_name'    => $row->family_name ?? '',
+                    'model_name'     => $row->model_name ?? '',
+                    'brand_name'     => $row->brand_name ?? '',
+                    'location'       => $row->location ?: 'DEPOT',
+                    'price'          => (float) ($row->variant_price ?? 0),
                 ];
             });
 

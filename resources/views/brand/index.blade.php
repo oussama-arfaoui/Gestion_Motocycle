@@ -60,17 +60,26 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
 
 <!-- Stats Cards -->
 @if (session('import_report'))
-@php $rep = session('import_report'); @endphp
+@php
+    $rep = session('import_report');
+    $invCnt = $rep['invoiced_count'] ?? 0;
+    $exCnt  = $rep['existing_count'] ?? 0;
+    $empCnt = $rep['empty_count'] ?? 0;
+    $activeImpTab = $invCnt > 0 ? 'invoiced' : ($exCnt > 0 ? 'existing' : ($empCnt > 0 ? 'empty' : 'imported'));
+@endphp
 <div class="row mb-4" id="importReportCard">
     <div class="col-12">
-        <div class="card border border-info shadow-sm">
+        <div class="card border {{ $invCnt > 0 ? 'border-danger' : 'border-info' }} shadow-sm">
             <div class="card-header bg-light d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
-                    <strong class="text-dark"><i class="ti ti-report-analytics text-info me-1"></i>{{ __('Rapport d\'importation') }}</strong>
+                    <strong class="text-dark"><i class="ti ti-report-analytics {{ $invCnt > 0 ? 'text-danger' : 'text-info' }} me-1"></i>{{ __('Rapport d\'importation') }}</strong>
                     <span class="text-muted small">({{ $rep['file_name'] ?? '' }})</span>
                     <span class="badge bg-success">{{ __('Importés') }} : {{ $rep['imported_count'] ?? 0 }}</span>
-                    <span class="badge bg-warning text-dark">{{ __('Déjà existants / Ignorés') }} : {{ $rep['existing_count'] ?? 0 }}</span>
-                    <span class="badge bg-secondary">{{ __('Sans châssis / Vides') }} : {{ $rep['empty_count'] ?? 0 }}</span>
+                    @if ($invCnt > 0)
+                        <span class="badge bg-danger"><i class="ti ti-alert-triangle me-1"></i>{{ __('Déjà facturés (Commandes)') }} : {{ $invCnt }}</span>
+                    @endif
+                    <span class="badge bg-warning text-dark">{{ __('Déjà en stock') }} : {{ $exCnt }}</span>
+                    <span class="badge bg-secondary">{{ __('Sans châssis / Vides') }} : {{ $empCnt }}</span>
                     @if (!empty($rep['invalid_dates']))
                         <span class="badge bg-danger">{{ __('Dates invalides') }} : {{ $rep['invalid_dates'] }}</span>
                     @endif
@@ -78,19 +87,32 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                 <button type="button" class="btn-close" onclick="document.getElementById('importReportCard').remove()" aria-label="Close"></button>
             </div>
             <div class="card-body p-3">
+                @if ($invCnt > 0)
+                    <div class="alert alert-danger py-2 px-3 small mb-3">
+                        <i class="ti ti-alert-triangle me-1"></i>
+                        <strong>{{ __('Attention :') }}</strong> {{ __(':count numéro(s) de châssis de ce fichier sont DÉJÀ facturés dans /chassis-orders et n\'ont PAS été ajoutés au stock.', ['count' => $invCnt]) }}
+                    </div>
+                @endif
                 <ul class="nav nav-tabs nav-tabs-sm mb-3" role="tablist">
+                    @if ($invCnt > 0)
                     <li class="nav-item">
-                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) > 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabExisting" role="tab">
-                            <i class="ti ti-alert-circle text-warning me-1"></i>{{ __('Ignorés / Déjà existants') }} ({{ $rep['existing_count'] ?? 0 }})
+                        <a class="nav-link text-danger fw-bold {{ $activeImpTab === 'invoiced' ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabInvoiced" role="tab">
+                            <i class="ti ti-file-invoice me-1"></i>{{ __('Déjà facturés (Bloqués)') }} ({{ $invCnt }})
+                        </a>
+                    </li>
+                    @endif
+                    <li class="nav-item">
+                        <a class="nav-link {{ $activeImpTab === 'existing' ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabExisting" role="tab">
+                            <i class="ti ti-alert-circle text-warning me-1"></i>{{ __('Déjà en stock') }} ({{ $exCnt }})
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) > 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabEmpty" role="tab">
-                            <i class="ti ti-file-off text-secondary me-1"></i>{{ __('Lignes sans châssis') }} ({{ $rep['empty_count'] ?? 0 }})
+                        <a class="nav-link {{ $activeImpTab === 'empty' ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabEmpty" role="tab">
+                            <i class="ti ti-file-off text-secondary me-1"></i>{{ __('Lignes sans châssis') }} ({{ $empCnt }})
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a class="nav-link {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) == 0 ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabImported" role="tab">
+                        <a class="nav-link {{ $activeImpTab === 'imported' ? 'active' : '' }}" data-bs-toggle="tab" href="#impTabImported" role="tab">
                             <i class="ti ti-circle-check text-success me-1"></i>{{ __('Nouveaux importés') }} ({{ $rep['imported_count'] ?? 0 }})
                         </a>
                     </li>
@@ -104,8 +126,40 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                 </ul>
 
                 <div class="tab-content">
-                    {{-- Existing / Skipped duplicates --}}
-                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) > 0 ? 'show active' : '' }}" id="impTabExisting">
+                    {{-- Already Invoiced in /chassis-orders (Blocked) --}}
+                    @if ($invCnt > 0)
+                    <div class="tab-pane fade {{ $activeImpTab === 'invoiced' ? 'show active' : '' }}" id="impTabInvoiced">
+                        <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                            <table class="table table-sm table-bordered table-hover mb-0 align-middle">
+                                <thead class="table-danger sticky-top">
+                                    <tr>
+                                        <th style="width:75px;">{{ __('Ligne') }}</th>
+                                        <th>{{ __('Numéro de châssis') }}</th>
+                                        <th>{{ __('N° Facture') }}</th>
+                                        <th>{{ __('Client') }}</th>
+                                        <th style="width:110px;">{{ __('Statut') }}</th>
+                                        <th style="width:110px;">{{ __('Date Facture') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($rep['invoiced_rows'] as $iv)
+                                        <tr>
+                                            <td><span class="badge bg-light text-dark border">#{{ $iv['row'] }}</span></td>
+                                            <td class="fw-bold font-monospace text-danger">{{ $iv['chassis'] }}</td>
+                                            <td><span class="badge bg-dark">{{ $iv['order_number'] }}</span></td>
+                                            <td class="small fw-semibold">{{ $iv['customer_name'] }}</td>
+                                            <td><span class="badge {{ $iv['status'] === __('Validée') ? 'bg-success' : 'bg-warning text-dark' }}">{{ $iv['status'] }}</span></td>
+                                            <td class="small">{{ $iv['order_date'] }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    @endif
+
+                    {{-- Existing / Skipped duplicates in stock --}}
+                    <div class="tab-pane fade {{ $activeImpTab === 'existing' ? 'show active' : '' }}" id="impTabExisting">
                         @if (!empty($rep['existing_rows']))
                             <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
                                 <table class="table table-sm table-bordered table-hover mb-0 align-middle">
@@ -137,7 +191,7 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                     </div>
 
                     {{-- Empty / non-chassis lines (e.g. TOTAL row) --}}
-                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) > 0 ? 'show active' : '' }}" id="impTabEmpty">
+                    <div class="tab-pane fade {{ $activeImpTab === 'empty' ? 'show active' : '' }}" id="impTabEmpty">
                         @if (!empty($rep['empty_rows']))
                             <div class="table-responsive" style="max-height: 260px; overflow-y: auto;">
                                 <table class="table table-sm table-bordered mb-0 align-middle">
@@ -165,7 +219,7 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                     </div>
 
                     {{-- Newly imported rows --}}
-                    <div class="tab-pane fade {{ ($rep['existing_count'] ?? 0) == 0 && ($rep['empty_count'] ?? 0) == 0 ? 'show active' : '' }}" id="impTabImported">
+                    <div class="tab-pane fade {{ $activeImpTab === 'imported' ? 'show active' : '' }}" id="impTabImported">
                         @if (!empty($rep['imported_rows']))
                             <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
                                 <table class="table table-sm table-bordered table-hover mb-0 align-middle">
@@ -343,11 +397,19 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                 <div class="row g-3 align-items-end">
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">{{ __('Recherche rapide') }}</label>
-                        <div class="input-group">
-                            <span class="input-group-text bg-white border-end-0">
-                                <i class="ti ti-search text-muted"></i>
-                            </span>
-                            <input type="text" class="form-control border-start-0" id="quickSearch" placeholder="{{ __('Rechercher une marque, modèle, famille...') }}">
+                        <div class="position-relative">
+                            <div class="input-group">
+                                <span class="input-group-text bg-white border-end-0">
+                                    <i class="ti ti-search text-muted"></i>
+                                </span>
+                                <input type="text" class="form-control border-start-0" id="quickSearch" autocomplete="off"
+                                       placeholder="{{ __('Marque, modèle, famille ou N° châssis...') }}">
+                                <button type="button" class="btn btn-outline-secondary d-none" id="quickSearchClearBtn" title="{{ __('Effacer') }}">
+                                    <i class="ti ti-x"></i>
+                                </button>
+                            </div>
+                            <div id="quickSearchDropdown" class="shadow-lg border rounded-3 bg-white position-absolute start-0 end-0 mt-1 d-none"
+                                 style="z-index: 1055; max-height: 360px; overflow-y: auto;"></div>
                         </div>
                     </div>
                     <div class="col-md-2">
@@ -387,19 +449,27 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
 <!-- Navigation Breadcrumb -->
 <div class="row mb-3">
     <div class="col-12">
-        <div class="d-flex justify-content-between align-items-center">
-            <nav aria-label="breadcrumb">
-                <ol class="breadcrumb mb-0 bg-light rounded px-3 py-2" id="breadcrumb-nav">
-                    <li class="breadcrumb-item active" aria-current="page">
-                        <a href="#" data-level="brands" class="breadcrumb-link fw-semibold text-primary">
-                            <i class="ti ti-building me-1"></i>{{ __('Marques') }}
-                        </a>
-                    </li>
-                </ol>
-            </nav>
-            <button id="back-btn" class="btn btn-outline-secondary btn-sm" onclick="goBack()" style="display: none;">
-                <i class="ti ti-arrow-left me-1"></i>{{ __('Retour') }}
-            </button>
+        <div class="card border-0 shadow-sm" style="border-radius: 12px;">
+            <div class="card-body py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button id="back-btn" type="button" class="btn btn-dark btn-sm fw-semibold align-items-center gap-1" onclick="goBack()" style="display: none; border-radius: 8px; padding: 6px 14px;">
+                        <i class="ti ti-arrow-left"></i>
+                        <span id="back-btn-label">{{ __('Retour') }}</span>
+                    </button>
+                    <nav aria-label="breadcrumb">
+                        <ol class="breadcrumb mb-0 bg-transparent px-1 py-1 align-items-center" id="breadcrumb-nav">
+                            <li class="breadcrumb-item active" aria-current="page">
+                                <span class="brand-crumb-active">
+                                    <i class="ti ti-building me-1"></i>{{ __('Marques') }}
+                                </span>
+                            </li>
+                        </ol>
+                    </nav>
+                </div>
+                <span class="small text-muted d-none d-md-inline" id="hierarchy-hint">
+                    {{ __('Marque → Modèle → Famille → Numéro de châssis') }}
+                </span>
+            </div>
         </div>
     </div>
 </div>
@@ -433,10 +503,16 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
                             <div class="p-4">
                                 <div class="row g-4" id="brands-grid">
                                     @foreach ($brands as $brand)
+                                        @php
+                                            $initModelsCount   = $brand->categories->count();
+                                            $initFamiliesCount = $brand->categories->sum(fn($c) => $c->variants->count());
+                                            $initStockCount    = $brand->categories->sum(fn($c) => $c->variants->sum(fn($v) => $v->chassisNumbers->count()));
+                                        @endphp
                                         <div class="col-xl-3 col-lg-4 col-md-6">
-                                            <div class="card shadow-sm h-100 brand-card" data-brand-id="{{ $brand->id }}">
+                                            <div class="card shadow-sm h-100 brand-card" data-brand-id="{{ $brand->id }}" style="cursor:pointer;"
+                                                 onclick="if(!event.target.closest('.brand-card-actions') && !event.target.closest('button') && !event.target.closest('a')){ handleDrillDown(this.querySelector('.drill-down-btn')); }">
                                                 @if($canEdit || $canDelete)
-                                                <div class="dropdown brand-card-actions">
+                                                <div class="dropdown brand-card-actions" onclick="event.stopPropagation();">
                                                     <button class="btn btn-sm brand-dots-btn" data-bs-toggle="dropdown" aria-label="Actions">
                                                         <i class="ti ti-dots-vertical"></i>
                                                     </button>
@@ -484,17 +560,17 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
 
                                                     <div class="brand-stats-pill d-flex justify-content-between align-items-center mb-3 mt-auto">
                                                         <div class="text-center flex-fill">
-                                                            <div class="brand-stat-num text-primary" id="brand-models-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-num text-primary" id="brand-models-{{ $brand->id }}">{{ $initModelsCount }}</div>
                                                             <div class="brand-stat-lbl">{{ __('Modèle') }}</div>
                                                         </div>
                                                         <i class="ti ti-arrow-right text-muted opacity-50" style="font-size: 11px;"></i>
                                                         <div class="text-center flex-fill">
-                                                            <div class="brand-stat-num text-info" id="brand-families-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-num text-info" id="brand-families-{{ $brand->id }}">{{ $initFamiliesCount }}</div>
                                                             <div class="brand-stat-lbl">{{ __('Famille') }}</div>
                                                         </div>
                                                         <i class="ti ti-arrow-right text-muted opacity-50" style="font-size: 11px;"></i>
                                                         <div class="text-center flex-fill">
-                                                            <div class="brand-stat-num text-success" id="brand-stock-{{ $brand->id }}">-</div>
+                                                            <div class="brand-stat-num text-success" id="brand-stock-{{ $brand->id }}">{{ $initStockCount }}</div>
                                                             <div class="brand-stat-lbl">{{ __('Châssis / REF') }}</div>
                                                         </div>
                                                     </div>
@@ -989,8 +1065,9 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
             </div>
         </div>
     </div>
-@include('brand.partials.moto_details_modal')
 </div>
+
+@include('brand.partials.moto_details_modal')
 @endsection
 
 @push('css')
@@ -1142,6 +1219,63 @@ $canDelete = \Auth::user()->type === 'Owner' || \Auth::user()->can('Delete Brand
         border-radius: 10px !important;
         font-weight: 600;
         padding: 9px 14px;
+    }
+    .hierarchy-row-clickable {
+        transition: background-color 0.16s ease, border-color 0.16s ease;
+    }
+    .hierarchy-row-clickable:hover {
+        background-color: #fff7f2;
+    }
+    .hierarchy-row-main {
+        cursor: pointer;
+    }
+    /* Clear Pill Breadcrumb Navigation */
+    #breadcrumb-nav .breadcrumb-item + .breadcrumb-item::before {
+        content: "›";
+        font-size: 16px;
+        font-weight: 700;
+        color: #94a3b8;
+        padding: 0 6px;
+    }
+    .brand-crumb-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border-radius: 8px;
+        background: #f1f5f9;
+        color: #334155 !important;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: all 0.16s ease;
+    }
+    .brand-crumb-link:hover {
+        background: #ff5a00;
+        color: #ffffff !important;
+    }
+    .brand-crumb-active {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 12px;
+        border-radius: 8px;
+        background: rgba(255, 90, 0, 0.12);
+        color: #ff5a00;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .qs-result-item {
+        cursor: pointer;
+        transition: background-color 0.14s ease;
+    }
+    .qs-result-item:hover {
+        background-color: #fff7f2;
+    }
+    .chassis-highlight-flash {
+        background-color: #fef3c7 !important;
+        border-left: 4px solid #ff5a00 !important;
+        transition: background-color 0.6s ease;
     }
     #brandCropModal .modal-body { max-height: 60vh; overflow: hidden; }
 </style>
@@ -1624,14 +1758,23 @@ function saveItem() {
     }
 }
 
+let currentBrandName = '';
+let currentModelName = '';
+let currentFamilyName = '';
+
 function updateBreadcrumb(levels) {
     const breadcrumb = document.getElementById('breadcrumb-nav');
     const backBtn = document.getElementById('back-btn');
+    const backBtnLabel = document.getElementById('back-btn-label');
     breadcrumb.innerHTML = '';
     
-    // Show/hide back button based on current level
+    // Show/hide back button with clear parent label
     if (levels.length > 1) {
         backBtn.style.display = 'inline-flex';
+        const parentLevel = levels[levels.length - 2];
+        if (backBtnLabel && parentLevel) {
+            backBtnLabel.textContent = '{{ __("Retour") }} · ' + parentLevel.name;
+        }
     } else {
         backBtn.style.display = 'none';
     }
@@ -1643,13 +1786,16 @@ function updateBreadcrumb(levels) {
         if (index === levels.length - 1) {
             li.className += ' active';
             li.setAttribute('aria-current', 'page');
-            li.textContent = level.name;
+            const span = document.createElement('span');
+            span.className = 'brand-crumb-active';
+            span.textContent = level.name;
+            li.appendChild(span);
         } else {
             const a = document.createElement('a');
             a.href = '#';
-            a.className = 'breadcrumb-link';
+            a.className = 'breadcrumb-link brand-crumb-link';
             a.setAttribute('data-level', level.level);
-            a.textContent = level.name;
+            a.innerHTML = (index === 0 ? '<i class="ti ti-building"></i> ' : '') + level.name;
             a.onclick = (e) => {
                 e.preventDefault();
                 navigateToLevel(level.level, level.data);
@@ -1669,47 +1815,16 @@ function showLevel(levelId) {
 }
 
 function goBack() {
-    console.log('Going back...');
-    const mainAddBtn = document.getElementById('main-add-btn');
-    
     if (currentLevel === 'models') {
-        // Go back to brands
-        currentLevel = 'brands';
-        currentBrandId = null;
-        showLevel('brands-level');
-        updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'}
-        ]);
-        // Show main add button
-        if (mainAddBtn) mainAddBtn.style.display = 'block';
+        navigateToLevel('brands');
     } else if (currentLevel === 'families') {
-        // Go back to models
-        currentLevel = 'models';
-        currentModelId = null;
-        showLevel('models-level');
-        updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'},
-            {name: '{{ __("Modèles") }}', level: 'models', data: {brandId: currentBrandId}}
-        ]);
-        // Hide main add button
-        if (mainAddBtn) mainAddBtn.style.display = 'none';
+        navigateToLevel('models', { brandId: currentBrandId });
     } else if (currentLevel === 'products') {
-        // Go back to families
-        currentLevel = 'families';
-        currentFamilyId = null;
-        showLevel('families-level');
-        updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'},
-            {name: '{{ __("Modèles") }}', level: 'models', data: {brandId: currentBrandId}},
-            {name: '{{ __("Familles") }}', level: 'families', data: {modelId: currentModelId}}
-        ]);
-        // Hide main add button
-        if (mainAddBtn) mainAddBtn.style.display = 'none';
+        navigateToLevel('families', { modelId: currentModelId });
     }
 }
 
 function navigateToLevel(level, data) {
-    console.log('Navigating to level:', level, data);
     const mainAddBtn = document.getElementById('main-add-btn');
     
     if (level === 'brands') {
@@ -1717,19 +1832,36 @@ function navigateToLevel(level, data) {
         currentBrandId = null;
         currentModelId = null;
         currentFamilyId = null;
+        currentBrandName = '';
+        currentModelName = '';
+        currentFamilyName = '';
         showLevel('brands-level');
         updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'}
+            { name: '{{ __("Marques") }}', level: 'brands' }
         ]);
-        // Show main add button
         if (mainAddBtn) mainAddBtn.style.display = 'block';
     } else if (level === 'models') {
-        loadModels(data.brandId);
-        // Hide main add button
+        const bid = (data && data.brandId) ? data.brandId : currentBrandId;
+        currentModelId = null;
+        currentFamilyId = null;
+        currentModelName = '';
+        currentFamilyName = '';
+        loadModels(bid);
+        updateBreadcrumb([
+            { name: '{{ __("Marques") }}', level: 'brands' },
+            { name: currentBrandName || '{{ __("Modèles") }}', level: 'models', data: { brandId: bid } }
+        ]);
         if (mainAddBtn) mainAddBtn.style.display = 'none';
     } else if (level === 'families') {
-        loadFamilies(data.modelId);
-        // Hide main add button
+        const mid = (data && data.modelId) ? data.modelId : currentModelId;
+        currentFamilyId = null;
+        currentFamilyName = '';
+        loadFamilies(mid);
+        updateBreadcrumb([
+            { name: '{{ __("Marques") }}', level: 'brands' },
+            { name: currentBrandName || '{{ __("Modèles") }}', level: 'models', data: { brandId: currentBrandId } },
+            { name: currentModelName || '{{ __("Familles") }}', level: 'families', data: { modelId: mid } }
+        ]);
         if (mainAddBtn) mainAddBtn.style.display = 'none';
     }
 }
@@ -1762,22 +1894,36 @@ function loadModels(brandId) {
                     const modelImgSrc = model.categorie_img
                         ? `{{ $category_img_base }}/${model.categorie_img}`
                         : `{{ $default_brand_fallback }}`;
+                    const famCount   = model.families_count ?? 0;
+                    const stkCount   = model.stock_count ?? 0;
+                    const srCount    = model.qty_showroom ?? 0;
+                    const dpCount    = model.qty_depot ?? 0;
+                    const safeName   = (model.name || '').replace(/"/g, '&quot;');
                     html += `
-                        <div class="list-group-item d-flex justify-content-between align-items-center">
-                            <div class="d-flex align-items-center">
-                                <img src="${modelImgSrc}" alt="${model.name}"
+                        <div class="list-group-item hierarchy-row-clickable d-flex justify-content-between align-items-center gap-2">
+                            <div class="d-flex align-items-center flex-grow-1 hierarchy-row-main"
+                                 data-level="families"
+                                 data-model-id="${model.id}"
+                                 data-model-name="${safeName}"
+                                 onclick="handleDrillDown(this)">
+                                <img src="${modelImgSrc}" alt="${safeName}"
                                      onerror="this.onerror=null;this.src='{{ $default_brand_fallback }}';"
-                                     style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px;">
+                                     style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px; flex-shrink: 0;">
                                 <div>
-                                    <h6 class="mb-0">${model.name}</h6>
-                                    <small class="text-muted">{{ __('Modèle') }}</small>
+                                    <h6 class="mb-1 fw-bold">${model.name}</h6>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <small class="text-muted">{{ __('Modèle') }}</small>
+                                        <span class="badge bg-info bg-opacity-10 text-info border border-info-subtle">${famCount} {{ __('Famille(s)') }}</span>
+                                        <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">${stkCount} {{ __('Châssis / REF') }}</span>
+                                        <small class="text-muted">({{ __('SHOW-ROOM') }}: <strong class="text-success">${srCount}</strong> • {{ __('DEPOT') }}: <strong>${dpCount}</strong>)</small>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="d-flex gap-2">
+                            <div class="d-flex gap-2 flex-shrink-0">
                                  <button class="btn btn-sm btn-outline-primary drill-down-btn" 
                                         data-level="families"
                                         data-model-id="${model.id}"
-                                        data-model-name="${model.name}"
+                                        data-model-name="${safeName}"
                                         onclick="handleDrillDown(this)">
                                     <i class="ti ti-arrow-right"></i>
                                 </button>
@@ -1851,26 +1997,31 @@ function loadFamilies(modelId) {
                 let html = '<div class="mb-3"><button class="btn btn-primary btn-sm" onclick="showAddModal(\'family\', ' + modelId + ')"><i class="ti ti-plus me-2"></i>{{ __("Ajouter une famille") }}</button></div>';
                 html += '<div class="list-group">';
                 data.families.forEach(family => {
+                    const safeFamName = (family.name || '').replace(/"/g, '&quot;');
                     html += `
-                        <div class="list-group-item">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div class="d-flex align-items-center">
+                        <div class="list-group-item hierarchy-row-clickable">
+                            <div class="d-flex justify-content-between align-items-center gap-2">
+                                <div class="d-flex align-items-center flex-grow-1 hierarchy-row-main"
+                                     data-level="products"
+                                     data-family-id="${family.id}"
+                                     data-family-name="${safeFamName}"
+                                     onclick="handleDrillDown(this)">
                                     ${(() => {
                                         const imagePath = family.image
                                             ? `{{ $family_img_base }}/${family.image}`
                                             : `{{ $default_brand_fallback }}`;
-                                        return `<img src="${imagePath}" alt="${family.name}"
-                                            style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px;"
+                                        return `<img src="${imagePath}" alt="${safeFamName}"
+                                            style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; margin-right: 12px; flex-shrink: 0;"
                                             onerror="this.onerror=null;this.src='{{ $default_brand_fallback }}';">`;
                                     })()}
                                     <div>
-                                        <h6 class="mb-0">${family.name}</h6>
-                                        <small class="text-muted">{{ __('Famille') }} • {{ __('Quantité') }}: ${family.quantity || 0}</small><br>
+                                        <h6 class="mb-0 fw-bold">${family.name}</h6>
+                                        <small class="text-muted">{{ __('Famille') }} • {{ __('Quantité') }}: <strong>${family.quantity || 0}</strong></small><br>
                                         <small class="text-success">{{ __('SHOW-ROOM') }}: ${family.qty_showroom || 0}</small> - 
                                         <small class="text-secondary">{{ __('DEPOT') }}: ${family.qty_depot || 0}</small>
                                     </div>
                                 </div>
-                                <div class="d-flex gap-2">
+                                <div class="d-flex gap-2 flex-shrink-0">
                                     <button class="btn btn-sm btn-outline-warning drill-down-btn" 
                                             data-level="products"
                                             data-family-id="${family.id}"
@@ -1929,7 +2080,7 @@ function loadFamilies(modelId) {
         });
 }
 
-function loadProducts(familyId) {
+function loadProducts(familyId, highlightChassis = null) {
     console.log('Loading products for family:', familyId);
     currentLevel = 'products';
     currentFamilyId = familyId;
@@ -1980,8 +2131,9 @@ function loadProducts(familyId) {
                 html += countersHtml;
                 html += '<div class="list-group">';
                 data.products.forEach(product => {
+                    const normCh = String(product.chassis_number || '').trim().toLowerCase();
                     html += `
-                        <div class="list-group-item">
+                        <div class="list-group-item" data-chassis-key="${normCh.replace(/"/g, '&quot;')}">
                             <div class="d-flex justify-content-between align-items-center">
                                 <div class="d-flex align-items-center">
                                     <i class="ti ti-box me-2 text-info"></i>
@@ -2035,7 +2187,7 @@ function loadProducts(familyId) {
                     </div>
                 `;
                 container.innerHTML = html;
-                paginateHierarchyList('products-level', 15);
+                paginateHierarchyList('products-level', 15, highlightChassis);
             } else {
                 container.innerHTML = `
                     <div class="text-center py-5">
@@ -2061,25 +2213,31 @@ function handleDrillDown(button) {
     if (mainAddBtn) mainAddBtn.style.display = 'none';
     
     if (level === 'models') {
+        currentBrandName = button.dataset.brandName || '';
+        currentModelName = '';
+        currentFamilyName = '';
         loadModels(button.dataset.brandId);
         updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'},
-            {name: button.dataset.brandName, level: 'models', data: {brandId: button.dataset.brandId}}
+            { name: '{{ __("Marques") }}', level: 'brands' },
+            { name: currentBrandName, level: 'models', data: { brandId: button.dataset.brandId } }
         ]);
     } else if (level === 'families') {
+        currentModelName = button.dataset.modelName || '';
+        currentFamilyName = '';
         loadFamilies(button.dataset.modelId);
         updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'},
-            {name: '{{ __("Modèles") }}', level: 'models', data: {brandId: currentBrandId}},
-            {name: button.dataset.modelName, level: 'families', data: {modelId: button.dataset.modelId}}
+            { name: '{{ __("Marques") }}', level: 'brands' },
+            { name: currentBrandName || '{{ __("Modèles") }}', level: 'models', data: { brandId: currentBrandId } },
+            { name: currentModelName, level: 'families', data: { modelId: button.dataset.modelId } }
         ]);
     } else if (level === 'products') {
+        currentFamilyName = button.dataset.familyName || '';
         loadProducts(button.dataset.familyId);
         updateBreadcrumb([
-            {name: '{{ __("Marques") }}', level: 'brands'},
-            {name: '{{ __("Modèles") }}', level: 'models', data: {brandId: currentBrandId}},
-            {name: '{{ __("Familles") }}', level: 'families', data: {modelId: currentModelId}},
-            {name: button.dataset.familyName, level: 'products', data: {familyId: button.dataset.familyId}}
+            { name: '{{ __("Marques") }}', level: 'brands' },
+            { name: currentBrandName || '{{ __("Modèles") }}', level: 'models', data: { brandId: currentBrandId } },
+            { name: currentModelName || '{{ __("Familles") }}', level: 'families', data: { modelId: currentModelId } },
+            { name: currentFamilyName, level: 'products', data: { familyId: button.dataset.familyId } }
         ]);
     }
 }
@@ -2962,15 +3120,27 @@ async function loadBrandStats(year = null) {
         if (document.getElementById('chain-families')) document.getElementById('chain-families').textContent = tFamilies;
         if (document.getElementById('chain-stock')) document.getElementById('chain-stock').textContent = tStock;
         
-        // Update individual brand stats (Modèle → Famille → Châssis / REF)
+        // Update ALL individual brand cards (including off-screen paginated cards in window.allBrandCols!)
         if (stats.brands) {
-            stats.brands.forEach(brand => {
-                const modelsEl   = document.getElementById(`brand-models-${brand.id}`);
-                const familiesEl = document.getElementById(`brand-families-${brand.id}`);
-                const stockEl    = document.getElementById(`brand-stock-${brand.id}`);
-                if (modelsEl) modelsEl.textContent = brand.models_count || 0;
-                if (familiesEl) familiesEl.textContent = brand.families_count || 0;
-                if (stockEl) stockEl.textContent = brand.total_stock || 0;
+            const statsById = {};
+            stats.brands.forEach(b => { statsById[String(b.id)] = b; });
+            window.brandStatsMap = statsById;
+
+            const targets = (Array.isArray(window.allBrandCols) && window.allBrandCols.length > 0)
+                ? window.allBrandCols
+                : Array.from(document.querySelectorAll('#brands-grid > div'));
+
+            targets.forEach(col => {
+                const card = col.querySelector('.brand-card');
+                if (!card) return;
+                const bid = String(card.dataset.brandId || '');
+                const b = statsById[bid] || { models_count: 0, families_count: 0, total_stock: 0 };
+                const modelsEl   = col.querySelector(`#brand-models-${bid}`);
+                const familiesEl = col.querySelector(`#brand-families-${bid}`);
+                const stockEl    = col.querySelector(`#brand-stock-${bid}`);
+                if (modelsEl) modelsEl.textContent = b.models_count ?? 0;
+                if (familiesEl) familiesEl.textContent = b.families_count ?? 0;
+                if (stockEl) stockEl.textContent = b.total_stock ?? 0;
             });
         }
         if (typeof window.applyBrandsFilterAndPagination === 'function') {
@@ -3045,7 +3215,7 @@ function buildPaginationBarHtml(totalItems, currentPage, perPage, pageOptions) {
 }
 
 // Reusable col-12 pagination for Modèles, Familles, and Produits/Châssis lists
-function paginateHierarchyList(containerId, defaultPerPage = 10) {
+function paginateHierarchyList(containerId, defaultPerPage = 10, highlightChassis = null) {
     const container = document.getElementById(containerId);
     if (!container) return;
     const listGroup = container.querySelector('.list-group');
@@ -3056,6 +3226,16 @@ function paginateHierarchyList(containerId, defaultPerPage = 10) {
 
     let currentPage = 1;
     let perPage = defaultPerPage;
+    let matchedEl = null;
+
+    if (highlightChassis) {
+        const targetKey = String(highlightChassis).trim().toLowerCase();
+        const matchIdx = items.findIndex(el => (el.dataset.chassisKey || '') === targetKey);
+        if (matchIdx >= 0) {
+            currentPage = Math.floor(matchIdx / defaultPerPage) + 1;
+            matchedEl = items[matchIdx];
+        }
+    }
 
     const barWrap = document.createElement('div');
     barWrap.className = 'row mt-3';
@@ -3096,6 +3276,164 @@ function paginateHierarchyList(containerId, defaultPerPage = 10) {
     }
 
     render();
+
+    if (matchedEl) {
+        matchedEl.classList.add('chassis-highlight-flash');
+        setTimeout(() => {
+            matchedEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
+    }
+}
+
+// Jump straight into a chassis number's Family from Quick Search
+function jumpToChassisFamily(item) {
+    const dropdown = document.getElementById('quickSearchDropdown');
+    if (dropdown) dropdown.classList.add('d-none');
+
+    // Reset year filter to 'all' if active so the chassis is guaranteed visible
+    if (window.currentSelectedYear && window.currentSelectedYear !== 'all') {
+        window.currentSelectedYear = 'all';
+        const yrSel = document.getElementById('filterYear');
+        if (yrSel) yrSel.value = 'all';
+        loadBrandStats('all');
+    }
+
+    currentBrandId    = item.brand_id;
+    currentBrandName  = item.brand_name || '';
+    currentModelId    = item.model_id;
+    currentModelName  = item.model_name || '';
+    currentFamilyId   = item.family_id;
+    currentFamilyName = item.family_name || '';
+
+    const mainAddBtn = document.getElementById('main-add-btn');
+    if (mainAddBtn) mainAddBtn.style.display = 'none';
+
+    updateBreadcrumb([
+        { name: '{{ __("Marques") }}', level: 'brands' },
+        { name: currentBrandName || '{{ __("Modèles") }}', level: 'models', data: { brandId: currentBrandId } },
+        { name: currentModelName || '{{ __("Familles") }}', level: 'families', data: { modelId: currentModelId } },
+        { name: currentFamilyName || '{{ __("Famille") }}', level: 'products', data: { familyId: currentFamilyId } }
+    ]);
+
+    loadProducts(item.family_id, item.chassis_number);
+}
+
+// Live Chassis Quick Search dropdown under #quickSearch
+function setupChassisQuickSearch() {
+    const input    = document.getElementById('quickSearch');
+    const dropdown = document.getElementById('quickSearchDropdown');
+    const clearBtn = document.getElementById('quickSearchClearBtn');
+    if (!input || !dropdown) return;
+
+    let debounceTimer = null;
+
+    function escH(s) {
+        return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function runSearch(q) {
+        if (q.length < 2) {
+            dropdown.classList.add('d-none');
+            dropdown.innerHTML = '';
+            return;
+        }
+        dropdown.innerHTML = `<div class="p-3 text-center text-muted small"><span class="spinner-border spinner-border-sm text-primary me-2"></span>{{ __('Recherche châssis...') }}</div>`;
+        dropdown.classList.remove('d-none');
+
+        fetch(`{{ route('brands.search-chassis') }}?q=${encodeURIComponent(q)}`, {
+            headers: { 'Accept': 'application/json' }
+        })
+        .then(r => r.json())
+        .then(data => {
+            const stockRows = data.results || [];
+            const invRows   = data.invoiced || [];
+
+            if (stockRows.length === 0 && invRows.length === 0) {
+                dropdown.innerHTML = `<div class="p-3 text-center text-muted small"><i class="ti ti-search-off me-1"></i>{{ __('Aucun châssis ou famille trouvé pour') }} "<strong>${escH(q)}</strong>"</div>`;
+                return;
+            }
+
+            let html = '';
+            if (stockRows.length > 0) {
+                html += `<div class="px-3 py-1 bg-light border-bottom small fw-bold text-muted">{{ __('En stock — cliquez pour ouvrir la famille') }} (${stockRows.length})</div>`;
+                stockRows.forEach((item, idx) => {
+                    const locBadge = (item.location || '').toUpperCase() === 'SHOW-ROOM'
+                        ? '<span class="badge bg-success ms-1">SHOW-ROOM</span>'
+                        : '<span class="badge bg-secondary ms-1">DEPOT</span>';
+                    html += `
+                        <div class="px-3 py-2 border-bottom qs-result-item d-flex justify-content-between align-items-center gap-2" data-qs-idx="${idx}">
+                            <div class="min-w-0">
+                                <div class="fw-bold font-monospace text-primary small">
+                                    <i class="ti ti-barcode me-1"></i>${escH(item.chassis_number)} ${locBadge}
+                                    ${item.date ? `<span class="text-muted fw-normal ms-1">(${escH(item.date)})</span>` : ''}
+                                </div>
+                                <div class="small text-dark text-truncate">
+                                    <strong>${escH(item.brand_name)}</strong> → ${escH(item.model_name)} → <span class="text-info fw-semibold">${escH(item.family_name)}</span>
+                                </div>
+                            </div>
+                            <span class="btn btn-xs btn-outline-primary py-0 px-2 flex-shrink-0"><i class="ti ti-arrow-right"></i></span>
+                        </div>
+                    `;
+                });
+            }
+
+            if (invRows.length > 0) {
+                html += `<div class="px-3 py-1 bg-danger bg-opacity-10 border-bottom small fw-bold text-danger">{{ __('Déjà facturé (/chassis-orders)') }}</div>`;
+                invRows.forEach(iv => {
+                    html += `
+                        <div class="px-3 py-2 border-bottom bg-light small">
+                            <span class="fw-bold font-monospace text-danger">${escH(iv.chassis_number)}</span>
+                            <span class="badge bg-dark ms-1">${escH(iv.order_number)}</span>
+                            <span class="text-muted ms-1">${escH(iv.customer_name || '')}</span>
+                        </div>
+                    `;
+                });
+            }
+
+            dropdown.innerHTML = html;
+            dropdown.querySelectorAll('.qs-result-item').forEach(el => {
+                el.addEventListener('click', function() {
+                    const idx = parseInt(this.dataset.qsIdx, 10);
+                    if (stockRows[idx]) jumpToChassisFamily(stockRows[idx]);
+                });
+            });
+        })
+        .catch(() => {
+            dropdown.classList.add('d-none');
+        });
+    }
+
+    input.addEventListener('input', function() {
+        const val = this.value.trim();
+        if (clearBtn) clearBtn.classList.toggle('d-none', val.length === 0);
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => runSearch(val), 240);
+    });
+
+    input.addEventListener('focus', function() {
+        if (this.value.trim().length >= 2 && dropdown.innerHTML.trim() !== '') {
+            dropdown.classList.remove('d-none');
+        }
+    });
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function() {
+            input.value = '';
+            clearBtn.classList.add('d-none');
+            dropdown.classList.add('d-none');
+            dropdown.innerHTML = '';
+            if (typeof window.applyBrandsFilterAndPagination === 'function') {
+                window.applyBrandsFilterAndPagination(true);
+            }
+            input.focus();
+        });
+    }
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target) && (!clearBtn || !clearBtn.contains(e.target))) {
+            dropdown.classList.add('d-none');
+        }
+    });
 }
 
 // Search, filter, sort & col-12 pagination for Marques grid
@@ -3107,8 +3445,9 @@ function setupSearchAndFilters() {
     const paginationBar = document.getElementById('brands-pagination-bar');
     if (!brandsGrid) return;
 
-    // Cache original column wrappers once so filtering never loses cards or breaks grid columns
+    // Cache original column wrappers globally so stats updates ALWAYS reach page 2, 3, etc.
     const allBrandCols = Array.from(brandsGrid.children).filter(el => el.querySelector('.brand-card'));
+    window.allBrandCols = allBrandCols;
     let currentPage = 1;
     let perPage = 8;
 
@@ -3221,6 +3560,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Setup search and filters
     setupSearchAndFilters();
+    setupChassisQuickSearch();
 
     // Year dropdown & Group-by-Year toggle
     const filterYearEl = document.getElementById('filterYear');

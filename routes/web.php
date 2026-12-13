@@ -319,6 +319,7 @@ Route::group(['middleware' => ['verified']], function () {
         Route::get('brands/import/template', [BrandController::class, 'downloadTemplate'])->name('brands.template');
         Route::post('brands/import', [BrandController::class, 'importStock'])->name('brands.import');
         Route::post('brands/clear-stock', [BrandController::class, 'clearStock'])->name('brands.clear_stock');
+        Route::get('brands/search-chassis', [BrandController::class, 'searchChassis'])->name('brands.search-chassis');
 
             // 🔹 Brand CRUD routes
         Route::resource('brands', BrandController::class);
@@ -778,11 +779,13 @@ Route::middleware(['auth', 'XSS'])->group(function () {
     Route::get('chassis-orders/import-template', [ChassisOrderController::class, 'downloadImportTemplate'])->name('chassis-orders.import.template');
     Route::post('chassis-orders/import-preview', [ChassisOrderController::class, 'previewImport'])->name('chassis-orders.import.preview');
     Route::post('chassis-orders/import-confirm', [ChassisOrderController::class, 'confirmImport'])->name('chassis-orders.import.confirm');
+    Route::get('chassis-orders/chassis-history', [ChassisOrderController::class, 'chassisHistory'])->name('chassis-orders.chassis-history');
     Route::get('chassis-orders/{id}', [ChassisOrderController::class, 'show'])->name('chassis-orders.show');
     Route::put('chassis-orders/{id}', [ChassisOrderController::class, 'update'])->name('chassis-orders.update');
     Route::delete('chassis-orders/{id}', [ChassisOrderController::class, 'destroy'])->name('chassis-orders.destroy');
     Route::post('chassis-orders/{id}/validate', [ChassisOrderController::class, 'validate_order'])->name('chassis-orders.validate');
     Route::post('chassis-orders/{id}/reject', [ChassisOrderController::class, 'reject'])->name('chassis-orders.reject');
+    Route::post('chassis-orders/{id}/return-to-stock', [ChassisOrderController::class, 'returnToStock'])->name('chassis-orders.return-to-stock');
     Route::get('chassis-orders/{id}/invoice', [ChassisOrderController::class, 'invoice'])->name('chassis-orders.invoice');
     Route::get('chassis-orders/{id}/invoice-pdf', [ChassisOrderController::class, 'downloadInvoicePdf'])->name('chassis-orders.invoice-pdf');
     Route::post('chassis-orders/{id}/sign', [ChassisOrderController::class, 'sign'])->name('chassis-orders.sign');
@@ -796,6 +799,9 @@ Route::middleware(['auth', 'XSS'])->group(function () {
     // Flux Financier Routes
     Route::get('flux-financier', [FinancialFlowController::class, 'index'])->name('flux-financier.index');
     Route::post('flux-financier', [FinancialFlowController::class, 'store'])->name('flux-financier.store');
+    Route::post('flux-financier/sync-orders', [FinancialFlowController::class, 'syncOrders'])->name('flux-financier.sync-orders');
+    Route::post('flux-financier/coffre-operation', [FinancialFlowController::class, 'coffreOperation'])->name('flux-financier.coffre-operation');
+    Route::patch('flux-financier/{id}/payment-mode', [FinancialFlowController::class, 'updatePaymentMode'])->name('flux-financier.payment-mode');
     Route::get('flux-financier/{id}/edit', [FinancialFlowController::class, 'edit'])->name('flux-financier.edit');
     Route::put('flux-financier/{id}', [FinancialFlowController::class, 'update'])->name('flux-financier.update');
     Route::delete('flux-financier/{id}', [FinancialFlowController::class, 'destroy'])->name('flux-financier.destroy');

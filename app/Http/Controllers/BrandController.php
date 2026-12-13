@@ -566,11 +566,12 @@ public function update(Request $request, $id)
 
                     if ($isUnique) {
                         $submitted = array_map(function ($c) {
-                            return trim($c['number']);
+                            return preg_replace('/[\x{00A0}\s]+/u', '', trim((string) $c['number']));
                         }, $request->chassis_numbers);
 
                         // Doublons dans la saisie elle-même
-                        $duplicatesInBatch = array_diff_assoc($submitted, array_unique($submitted));
+                        $submittedLower = array_map('mb_strtolower', $submitted);
+                        $duplicatesInBatch = array_diff_assoc($submittedLower, array_unique($submittedLower));
                         if (!empty($duplicatesInBatch)) {
                             return response()->json([
                                 'success' => false,
@@ -578,15 +579,29 @@ public function update(Request $request, $id)
                             ], 422);
                         }
 
-                        // Doublons déjà présents pour cette famille
-                        $existing = \App\Models\ChassisNumber::where('variant_id', $variant->id)
-                            ->whereIn('chassis_number', $submitted)
+                        // Unicité globale dans tout le stock (chassis_numbers)
+                        $existingInStock = \App\Models\ChassisNumber::whereIn(\DB::raw('LOWER(TRIM(chassis_number))'), $submittedLower)
                             ->pluck('chassis_number')
                             ->all();
-                        if (!empty($existing)) {
+                        if (!empty($existingInStock)) {
                             return response()->json([
                                 'success' => false,
-                                'message' => __('Ce numéro de châssis existe déjà : ') . implode(', ', $existing),
+                                'message' => __('Ce numéro de châssis existe déjà dans le stock : ') . implode(', ', $existingInStock),
+                            ], 422);
+                        }
+
+                        // Unicité globale dans les commandes / factures non rejetées (chassis_order_items)
+                        $invoicedConflicts = \DB::table('chassis_order_items as coi')
+                            ->join('chassis_orders as co', 'co.id', '=', 'coi.chassis_order_id')
+                            ->where('co.status', '!=', 'rejected')
+                            ->whereIn(\DB::raw('LOWER(REPLACE(TRIM(coi.chassis_number), " ", ""))'), $submittedLower)
+                            ->select('coi.chassis_number', 'co.order_number', 'co.customer_name')
+                            ->get();
+                        if ($invoicedConflicts->isNotEmpty()) {
+                            $list = $invoicedConflicts->map(fn($c) => $c->chassis_number . ' (' . $c->order_number . ($c->customer_name ? ' - ' . $c->customer_name : '') . ')')->implode(', ');
+                            return response()->json([
+                                'success' => false,
+                                'message' => __('Impossible d\'ajouter : numéro de châssis déjà facturé dans les commandes : ') . $list,
                             ], 422);
                         }
                     }
@@ -613,25 +628,52 @@ public function update(Request $request, $id)
         }
     }
 
-    // Get models for a brand (supports optional ?year=)
+    // Get models for a brand (supports optional ?year= and includes families_count & stock_count)
     public function getModels(Request $request, $brandId)
     {
         $yearFilter = trim((string) $request->query('year', 'all'));
-        $query = \App\Models\ProductCategorie::where('brand_id', $brandId);
-        if ($yearFilter !== '' && $yearFilter !== 'all') {
-            $models = $query->with('variants.chassisNumbers')->get()->filter(function ($model) use ($yearFilter) {
+        $isFiltered = ($yearFilter !== '' && $yearFilter !== 'all');
+
+        $models = \App\Models\ProductCategorie::where('brand_id', $brandId)
+            ->with('variants.chassisNumbers')
+            ->get()
+            ->map(function ($model) use ($isFiltered, $yearFilter) {
+                $familiesCount = 0;
+                $stockCount = 0;
+                $showroomCount = 0;
+                $depotCount = 0;
+
                 foreach ($model->variants as $v) {
-                    foreach ($v->chassisNumbers as $ch) {
-                        if ($this->extractChassisYear($ch) === $yearFilter) {
-                            return true;
+                    $matchingCh = $isFiltered
+                        ? $v->chassisNumbers->filter(fn($ch) => $this->extractChassisYear($ch) === $yearFilter)
+                        : $v->chassisNumbers;
+
+                    $cnt = $matchingCh->count();
+                    if (!$isFiltered || $cnt > 0) {
+                        $familiesCount++;
+                    }
+
+                    foreach ($matchingCh as $ch) {
+                        $stockCount++;
+                        if (strtoupper((string) ($ch->location ?? '')) === 'SHOW-ROOM') {
+                            $showroomCount++;
+                        } else {
+                            $depotCount++;
                         }
                     }
                 }
-                return false;
-            })->values();
-            return response()->json(['models' => $models]);
+
+                $model->families_count = $familiesCount;
+                $model->stock_count    = $stockCount;
+                $model->qty_showroom   = $showroomCount;
+                $model->qty_depot      = $depotCount;
+                return $model;
+            });
+
+        if ($isFiltered) {
+            $models = $models->filter(fn($m) => ($m->stock_count ?? 0) > 0)->values();
         }
-        $models = $query->get();
+
         return response()->json(['models' => $models]);
     }
 
@@ -927,7 +969,37 @@ public function update(Request $request, $id)
                 return response()->json(['success' => false, 'message' => $validator->getMessageBag()->first()], 422);
             }
 
-            $chassis->chassis_number = $request->chassis_number;
+            $cleanCh = preg_replace('/[\x{00A0}\s]+/u', '', trim((string) $request->chassis_number));
+            $variant = $chassis->variant;
+            $isUnique = !$variant || (($variant->tracking_type ?? 'chassis') === 'chassis');
+
+            if ($isUnique && $cleanCh !== '') {
+                $chKey = mb_strtolower($cleanCh);
+                $dupStock = \App\Models\ChassisNumber::where('id', '!=', $chassis->id)
+                    ->whereRaw('LOWER(REPLACE(TRIM(chassis_number), " ", "")) = ?', [$chKey])
+                    ->exists();
+                if ($dupStock) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => __('Ce numéro de châssis existe déjà ailleurs dans le stock.'),
+                    ], 422);
+                }
+
+                $dupOrder = \DB::table('chassis_order_items as coi')
+                    ->join('chassis_orders as co', 'co.id', '=', 'coi.chassis_order_id')
+                    ->where('co.status', '!=', 'rejected')
+                    ->whereRaw('LOWER(REPLACE(TRIM(coi.chassis_number), " ", "")) = ?', [$chKey])
+                    ->select('co.order_number', 'co.customer_name')
+                    ->first();
+                if ($dupOrder) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => __('Impossible : ce numéro de châssis est déjà facturé (Commande :num).', ['num' => $dupOrder->order_number]),
+                    ], 422);
+                }
+            }
+
+            $chassis->chassis_number = $cleanCh;
             $chassis->date = $request->date;
             $chassis->location = $request->location ?? 'DEPOT';
             $chassis->save();
@@ -951,6 +1023,71 @@ public function update(Request $request, $id)
             return response()->json(['success' => true, 'message' => __('Chassis deleted successfully.')]);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => __('Error deleting chassis: ') . $e->getMessage()], 500);
+        }
+    }
+
+    // Quick search by chassis number (or brand / model / family) -> jump straight into the Family
+    public function searchChassis(Request $request)
+    {
+        try {
+            $q = trim((string) $request->query('q', ''));
+            if (mb_strlen($q) < 2) {
+                return response()->json(['results' => [], 'invoiced' => []]);
+            }
+
+            $tokens = array_values(array_filter(preg_split('/\s+/', $q)));
+
+            $stockQuery = \DB::table('chassis_numbers as cn')
+                ->join('product_variants as pv', 'pv.id', '=', 'cn.variant_id')
+                ->join('product_categories as pc', 'pc.id', '=', 'pv.category_id')
+                ->join('brands as b', 'b.id', '=', 'pc.brand_id')
+                ->select(
+                    'cn.id as chassis_id',
+                    'cn.chassis_number',
+                    'cn.date',
+                    'cn.location',
+                    'pv.id as family_id',
+                    'pv.name as family_name',
+                    'pc.id as model_id',
+                    'pc.name as model_name',
+                    'b.id as brand_id',
+                    'b.name as brand_name'
+                );
+
+            foreach ($tokens as $tk) {
+                $like = '%' . $tk . '%';
+                $stockQuery->where(function ($sub) use ($like) {
+                    $sub->where('cn.chassis_number', 'LIKE', $like)
+                        ->orWhere('pv.name', 'LIKE', $like)
+                        ->orWhere('pc.name', 'LIKE', $like)
+                        ->orWhere('b.name', 'LIKE', $like);
+                });
+            }
+
+            $results = $stockQuery->orderByRaw('CASE WHEN cn.chassis_number LIKE ? THEN 0 ELSE 1 END', ['%' . $q . '%'])
+                ->limit(25)
+                ->get();
+
+            // Also check non-rejected invoiced chassis so the admin immediately sees if it was already sold
+            $cleanQ = preg_replace('/[\x{00A0}\s]+/u', '', $q);
+            $invoiced = [];
+            if (mb_strlen($cleanQ) >= 4) {
+                $invoiced = \DB::table('chassis_order_items as coi')
+                    ->join('chassis_orders as co', 'co.id', '=', 'coi.chassis_order_id')
+                    ->whereIn('co.status', ['validated', 'pending'])
+                    ->where('coi.chassis_number', 'LIKE', '%' . $cleanQ . '%')
+                    ->select('coi.chassis_number', 'co.order_number', 'co.customer_name', 'co.status', 'co.created_at')
+                    ->orderByDesc('co.id')
+                    ->limit(5)
+                    ->get();
+            }
+
+            return response()->json([
+                'results'  => $results,
+                'invoiced' => $invoiced,
+            ]);
+        } catch (\Exception $e) {
+            return response()->json(['results' => [], 'invoiced' => [], 'error' => $e->getMessage()], 200);
         }
     }
 
@@ -1054,6 +1191,7 @@ public function update(Request $request, $id)
             }
 
             $imported        = 0;
+            $skippedInvoiced = 0;
             $skippedExisting = 0;
             $skippedEmpty    = 0;
             $invalidDates    = 0;
@@ -1061,9 +1199,27 @@ public function update(Request $request, $id)
             $seenInFile      = [];
 
             $importedDetails    = [];
+            $invoicedDetails    = [];
             $existingDetails    = [];
             $emptyDetails       = [];
             $invalidDateDetails = [];
+
+            // Pre-load all already-invoiced (non-rejected) chassis numbers from /chassis-orders for O(1) lookup
+            $invoicedMap = [];
+            \DB::table('chassis_order_items as coi')
+                ->join('chassis_orders as co', 'co.id', '=', 'coi.chassis_order_id')
+                ->where('co.status', '!=', 'rejected')
+                ->whereNotNull('coi.chassis_number')
+                ->where('coi.chassis_number', '!=', '')
+                ->select('coi.chassis_number', 'co.order_number', 'co.customer_name', 'co.status', 'co.created_at')
+                ->orderByDesc('co.id')
+                ->get()
+                ->each(function ($rec) use (&$invoicedMap) {
+                    $k = mb_strtolower(preg_replace('/[\x{00A0}\s]+/u', '', trim((string) $rec->chassis_number)));
+                    if ($k !== '' && !isset($invoicedMap[$k])) {
+                        $invoicedMap[$k] = $rec;
+                    }
+                });
 
             // Carry-forward values for merged/grouped rows (e.g. line 40..59 sharing Marque/Modèle/Famille/Date/Lieu)
             $lastBrand  = '';
@@ -1149,9 +1305,29 @@ public function update(Request $request, $id)
                 }
                 $seenInFile[$chassisKey] = $excelRow;
 
-                // Global duplicate guard: NEVER duplicate or overwrite an already-existing chassis number in stock
+                // Global check #1: NEVER import a chassis number that is ALREADY invoiced / ordered in /chassis-orders (pending or validated)
+                if (isset($invoicedMap[$chassisKey])) {
+                    $inv = $invoicedMap[$chassisKey];
+                    $skippedInvoiced++;
+                    $stLabel = $inv->status === 'validated' ? __('Validée') : __('En attente');
+                    $invDate = !empty($inv->created_at) ? date('Y-m-d', strtotime($inv->created_at)) : '-';
+                    $invoicedDetails[] = [
+                        'row'           => $excelRow,
+                        'chassis'       => $chassisNo,
+                        'brand'         => $brandName,
+                        'model'         => $modelName,
+                        'family'        => $familyName,
+                        'order_number'  => $inv->order_number,
+                        'customer_name' => $inv->customer_name ?: '-',
+                        'status'        => $stLabel,
+                        'order_date'    => $invDate,
+                    ];
+                    continue;
+                }
+
+                // Global check #2: NEVER duplicate or overwrite an already-existing chassis number in stock
                 $existingChassis = ChassisNumber::with('variant.category.brand')
-                    ->whereRaw('LOWER(TRIM(chassis_number)) = ?', [$chassisKey])
+                    ->whereRaw('LOWER(REPLACE(TRIM(chassis_number), " ", "")) = ?', [$chassisKey])
                     ->first();
                 if ($existingChassis) {
                     $skippedExisting++;
@@ -1239,8 +1415,11 @@ public function update(Request $request, $id)
             }
 
             $message = __(':imported nouveau(x) numéro(s) de châssis importé(s).', ['imported' => $imported]);
+            if ($skippedInvoiced > 0) {
+                $message .= ' ' . __('⚠ :count déjà facturé(s) dans les commandes (bloqué(s)).', ['count' => $skippedInvoiced]);
+            }
             if ($skippedExisting > 0) {
-                $message .= ' ' . __(':count déjà existant(s) ignoré(s).', ['count' => $skippedExisting]);
+                $message .= ' ' . __(':count déjà en stock ignoré(s).', ['count' => $skippedExisting]);
             }
             if ($skippedEmpty > 0) {
                 $message .= ' ' . __(':count ligne(s) vide(s) ignorée(s).', ['count' => $skippedEmpty]);
@@ -1250,15 +1429,17 @@ public function update(Request $request, $id)
             }
 
             $importReport = [
-                'file_name'        => $request->file('import_file')->getClientOriginalName(),
-                'imported_count'   => $imported,
-                'existing_count'   => $skippedExisting,
-                'empty_count'      => $skippedEmpty,
-                'invalid_dates'    => $invalidDates,
-                'imported_rows'    => $importedDetails,
-                'existing_rows'    => $existingDetails,
-                'empty_rows'       => $emptyDetails,
-                'invalid_date_rows'=> $invalidDateDetails,
+                'file_name'         => $request->file('import_file')->getClientOriginalName(),
+                'imported_count'    => $imported,
+                'invoiced_count'    => $skippedInvoiced,
+                'existing_count'    => $skippedExisting,
+                'empty_count'       => $skippedEmpty,
+                'invalid_dates'     => $invalidDates,
+                'imported_rows'     => $importedDetails,
+                'invoiced_rows'     => $invoicedDetails,
+                'existing_rows'     => $existingDetails,
+                'empty_rows'        => $emptyDetails,
+                'invalid_date_rows' => $invalidDateDetails,
             ];
 
             return redirect()->route('brands.index')
