@@ -17,6 +17,11 @@ error_log
 /vendor/dompdf/dompdf/lib/fonts/installed-fonts.json
 
 # Desktop app build artifacts
-/desktop version/node_modules
-/desktop version/dist
-/desktop version/bundle
+/installer/node_modules
+/installer/dist
+/installer/bundle
+/installer/*.exe
+/desktop-version installer/node_modules
+/desktop-version installer/dist
+/desktop-version installer/bundle
+/desktop-version installer/*.exe
