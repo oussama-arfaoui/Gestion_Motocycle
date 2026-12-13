@@ -38,7 +38,7 @@ class ChassisOrderController extends Controller
             ->get();
 
         // Known brand names sorted longest-first for clean Marque → Modèle → Famille display on imported rows
-        $knownBrands = \App\Models\Brand::orderByRaw('CHAR_LENGTH(name) DESC')->pluck('name')->filter()->values()->all();
+        $knownBrands = \App\Models\Brand::pluck('name')->filter()->sortByDesc(fn($n) => mb_strlen($n))->values()->all();
 
         $avoirOrders  = $orders->filter(fn($o) => $o->is_avoir);
         $normalOrders = $orders->filter(fn($o) => !$o->is_avoir);
@@ -117,7 +117,7 @@ class ChassisOrderController extends Controller
         }
 
         $normLower = mb_strtolower($cleanCh);
-        $knownBrands = \App\Models\Brand::orderByRaw('CHAR_LENGTH(name) DESC')->pluck('name')->filter()->values()->all();
+        $knownBrands = \App\Models\Brand::pluck('name')->filter()->sortByDesc(fn($n) => mb_strlen($n))->values()->all();
 
         // 1. Current /brands stock status
         $stockRec = ChassisNumber::with(['variant.category.brand', 'variant.category.parent.brand'])

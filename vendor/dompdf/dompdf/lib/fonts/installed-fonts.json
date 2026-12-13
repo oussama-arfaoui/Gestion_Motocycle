@@ -1,11 +1,11 @@
 {
     "inter": {
-        "300": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_300_07dabb19b170e3852ebdf10a85924e18",
-        "normal": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_normal_5a66f8ceb794f00a7f54c797a21283b3",
-        "500": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_500_efef4d9d61ac26570557ad601dea222a",
-        "600": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_600_3604d9d49b61fc3b7c29c4259c86ff89",
-        "bold": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_bold_02384cdf43e3d24b76c57c66dfd114bf",
-        "800": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_800_43e268268a3801a5ec2cf116ab01b114",
-        "900": "inter_900_5e896423ef3d43fa02b13f3a20da7b92"
+        "300": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_300_0d786a43096dd8d13c7dcff8885e0b0a",
+        "normal": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_normal_b2ddf31b3be9b3ec6399a38d641317b6",
+        "500": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_500_8a2fb0760be6136e1e46f347e7696aee",
+        "600": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_600_a5dae6397d1a67e0bd6ea4d7d2edb1dc",
+        "bold": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_bold_4f6a2c02e0ebd02b4139f1b7c21dadc9",
+        "800": "\/home\/mobiyrip\/gestion.mobi-nardo.com\/vendor\/dompdf\/dompdf\/lib\/fonts\/inter_800_4627b3a7f274338e811251b757ff556f",
+        "900": "inter_900_129ade7347dce48171ed87a79c2e17c9"
     }
 }

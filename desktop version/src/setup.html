@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motonardo Desktop — Configuration Initiale</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0f172a 100%);
+            color: #f8fafc;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+        .card {
+            width: 100%;
+            max-width: 480px;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(255, 115, 0, 0.35);
+            border-radius: 20px;
+            padding: 32px 30px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+        }
+        .logo-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-bottom: 22px;
+            text-align: center;
+        }
+        .logo-wrap img {
+            width: 74px;
+            height: 74px;
+            object-fit: contain;
+            margin-bottom: 10px;
+            filter: drop-shadow(0 6px 18px rgba(255, 115, 0, 0.45));
+        }
+        .brand-title {
+            font-size: 24px;
+            font-weight: 800;
+            letter-spacing: 0.5px;
+        }
+        .brand-title span { color: #ff7300; }
+        .brand-sub {
+            font-size: 13px;
+            color: #94a3b8;
+            margin-top: 4px;
+        }
+        .field { margin-bottom: 16px; }
+        .field label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #cbd5e1;
+            margin-bottom: 6px;
+        }
+        .field input {
+            width: 100%;
+            padding: 11px 14px;
+            border-radius: 10px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #fff;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .field input:focus {
+            border-color: #ff7300;
+            box-shadow: 0 0 0 3px rgba(255, 115, 0, 0.22);
+        }
+        .btn-primary {
+            width: 100%;
+            padding: 13px 18px;
+            border: none;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #ff7300 0%, #f59e0b 100%);
+            color: #fff;
+            font-size: 15px;
+            font-weight: 700;
+            cursor: pointer;
+            margin-top: 6px;
+            box-shadow: 0 8px 22px rgba(255, 115, 0, 0.35);
+            transition: transform 0.15s, opacity 0.15s;
+        }
+        .btn-primary:hover { transform: translateY(-1px); }
+        .btn-primary:disabled { opacity: 0.65; cursor: not-allowed; transform: none; }
+        .hint {
+            margin-top: 14px;
+            font-size: 12px;
+            color: #94a3b8;
+            text-align: center;
+            line-height: 1.5;
+        }
+        .progress-box {
+            display: none;
+            margin-top: 18px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 14px;
+        }
+        .progress-bar-bg {
+            height: 8px;
+            background: #0f172a;
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            width: 10%;
+            background: linear-gradient(90deg, #ff7300, #f59e0b);
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        .progress-text { font-size: 12.5px; color: #e2e8f0; font-weight: 600; }
+        .error-box {
+            display: none;
+            margin-top: 14px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: rgba(239, 68, 68, 0.15);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            color: #fca5a5;
+            font-size: 12.5px;
+            line-height: 1.45;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="logo-wrap">
+            <img src="../assets/icon.png" alt="Motonardo">
+            <div class="brand-title">MOTO<span>NARDO</span> Desktop</div>
+            <div class="brand-sub">Synchronisation initiale avec votre version en ligne (mode hors-ligne activé)</div>
+        </div>
+
+        <form id="setupForm">
+            <div class="field">
+                <label for="serverUrl">URL du serveur en ligne</label>
+                <input type="url" id="serverUrl" value="https://gestion.mobi-nardo.com" placeholder="https://gestion.mobi-nardo.com" required>
+            </div>
+            <div class="field">
+                <label for="email">Email (même identifiant que le site web)</label>
+                <input type="email" id="email" placeholder="admin@mobi-nardo.com" required autocomplete="username">
+            </div>
+            <div class="field">
+                <label for="password">Mot de passe</label>
+                <input type="password" id="password" placeholder="••••••••" required autocomplete="current-password">
+            </div>
+
+            <button type="submit" class="btn-primary" id="submitBtn">
+                Connecter &amp; Télécharger la base locale
+            </button>
+        </form>
+
+        <div class="progress-box" id="progressBox">
+            <div class="progress-text" id="progressText">Connexion au serveur...</div>
+            <div class="progress-bar-bg">
+                <div class="progress-bar-fill" id="progressFill"></div>
+            </div>
+        </div>
+
+        <div class="error-box" id="errorBox"></div>
+
+        <div class="hint">
+            Internet est requis uniquement pour cette installation initiale.<br>
+            Ensuite vous pourrez travailler <strong>100% hors-ligne</strong> et synchroniser automatiquement dès le retour d'internet.
+        </div>
+    </div>
+
+    <script>
+        (async () => {
+            const state = await window.motonardo.getState();
+            if (state && state.serverUrl) {
+                document.getElementById('serverUrl').value = state.serverUrl;
+            }
+            if (state && state.email) {
+                document.getElementById('email').value = state.email;
+            }
+        })();
+
+        window.motonardo.onSetupProgress((data) => {
+            const box = document.getElementById('progressBox');
+            box.style.display = 'block';
+            document.getElementById('progressText').textContent = data.message || 'Synchronisation...';
+            document.getElementById('progressFill').style.width = (data.percent || 20) + '%';
+        });
+
+        document.getElementById('setupForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('submitBtn');
+            const err = document.getElementById('errorBox');
+            const pbox = document.getElementById('progressBox');
+
+            err.style.display = 'none';
+            pbox.style.display = 'block';
+            document.getElementById('progressText').textContent = 'Connexion au serveur en ligne...';
+            document.getElementById('progressFill').style.width = '15%';
+            btn.disabled = true;
+            btn.textContent = 'Configuration en cours...';
+
+            const res = await window.motonardo.runSetup({
+                serverUrl: document.getElementById('serverUrl').value.trim(),
+                email: document.getElementById('email').value.trim(),
+                password: document.getElementById('password').value,
+            });
+
+            if (!res || !res.success) {
+                err.textContent = (res && res.message) ? res.message : 'Erreur lors de la synchronisation initiale.';
+                err.style.display = 'block';
+                pbox.style.display = 'none';
+                btn.disabled = false;
+                btn.textContent = 'Réessayer la connexion';
+            }
+        });
+    </script>
+</body>
+</html>

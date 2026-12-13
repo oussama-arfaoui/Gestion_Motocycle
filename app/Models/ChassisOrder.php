@@ -112,8 +112,7 @@ class ChassisOrder extends Model
 
     private static function maxOrderNumberForYear($yearSuffix)
     {
-        $yearRegex = '^N([0-9]+)/' . $yearSuffix . '$';
-        $max = self::whereRaw('order_number REGEXP ?', [$yearRegex])->get()
+        $max = self::where('order_number', 'like', 'N%/' . $yearSuffix)->get()
             ->map(function ($o) use ($yearSuffix) {
                 if (preg_match('/^N([0-9]+)\/' . preg_quote($yearSuffix, '/') . '$/', $o->order_number, $m)) {
                     return (int) $m[1];

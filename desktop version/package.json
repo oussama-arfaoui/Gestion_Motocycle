@@ -1,0 +1,71 @@
+{
+  "name": "motonardo-desktop",
+  "version": "1.0.0",
+  "description": "Motonardo Gestion — Application Desktop Hors-Ligne & Synchronisation En Ligne",
+  "main": "src/main.js",
+  "author": "Mobi-Nardo",
+  "license": "PROPRIETARY",
+  "scripts": {
+    "start": "electron .",
+    "prepare-assets": "php scripts/make-ico.php",
+    "prepare-bundle": "powershell -ExecutionPolicy Bypass -File scripts/prepare-bundle.ps1",
+    "build": "electron-builder --win nsis"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^32.2.7",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.mobinardo.motonardo.desktop",
+    "productName": "Motonardo",
+    "copyright": "Copyright © 2026 Mobi-Nardo",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "scripts/sqlite-bridge.php",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bundle/php",
+        "to": "php"
+      },
+      {
+        "from": "bundle/laravel",
+        "to": "laravel"
+      }
+    ],
+    "afterPack": "scripts/after-pack.js",
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "Motonardo-Setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Motonardo",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  }
+}
