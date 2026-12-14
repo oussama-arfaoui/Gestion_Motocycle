@@ -420,6 +420,107 @@ try {
         exit(0);
     }
 
+    if ($cmd === 'verify-login') {
+        $email    = trim((string) ($argv[3] ?? ''));
+        $password = (string) ($argv[4] ?? '');
+        if ($email === '' || $password === '') {
+            echo json_encode(['success' => false, 'message' => 'Identifiants requis.']);
+            exit(0);
+        }
+        $tableExists = (bool) $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")->fetchColumn();
+        if (!$tableExists) {
+            echo json_encode(['success' => false, 'message' => 'Base locale non initialisée.']);
+            exit(0);
+        }
+        $stmt = $pdo->prepare('SELECT id, name, email, password FROM "users" WHERE LOWER(email) = LOWER(?) LIMIT 1');
+        $stmt->execute([$email]);
+        $user = $stmt->fetch();
+        if (!$user || !password_verify($password, (string) ($user['password'] ?? ''))) {
+            echo json_encode(['success' => false, 'message' => 'Email ou mot de passe incorrect.']);
+            exit(0);
+        }
+        echo json_encode([
+            'success' => true,
+            'user'    => ['id' => $user['id'], 'name' => $user['name'], 'email' => $user['email']],
+        ]);
+        exit(0);
+    }
+
+    if ($cmd === 'list-media') {
+        $paths = [
+            'uploads/logo/logo-dark.png',
+            'uploads/logo/logo-light.png',
+            'uploads/logo/favicon.png',
+            'uploads/profile/avatar.png',
+        ];
+        $addFile = function (string $prefix, $val) use (&$paths) {
+            $v = trim((string) ($val ?? ''));
+            if ($v === '' || str_starts_with($v, 'http://') || str_starts_with($v, 'https://') || str_starts_with($v, 'data:')) {
+                return;
+            }
+            $v = ltrim(str_replace('\\', '/', $v), '/');
+            if (str_starts_with($v, 'storage/')) {
+                $v = substr($v, strlen('storage/'));
+            }
+            if (!str_starts_with($v, 'uploads/')) {
+                $v = rtrim($prefix, '/') . '/' . $v;
+            }
+            $paths[] = $v;
+        };
+
+        $hasTable = function (string $t) use ($pdo): bool {
+            return (bool) $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name=" . $pdo->quote($t))->fetchColumn();
+        };
+
+        if ($hasTable('settings')) {
+            foreach ($pdo->query("SELECT name, value FROM \"settings\" WHERE name LIKE '%logo%' OR name LIKE '%favicon%' OR name LIKE '%avatar%'") as $r) {
+                $addFile('uploads/logo', $r['value'] ?? '');
+            }
+        }
+        if ($hasTable('stores')) {
+            foreach ($pdo->query('SELECT logo, invoice_logo FROM "stores"') as $r) {
+                $addFile('uploads/store_logo', $r['logo'] ?? '');
+                $addFile('uploads/store_logo', $r['invoice_logo'] ?? '');
+            }
+        }
+        if ($hasTable('users')) {
+            foreach ($pdo->query('SELECT avatar FROM "users"') as $r) {
+                $addFile('uploads/profile', $r['avatar'] ?? '');
+            }
+        }
+        if ($hasTable('brands')) {
+            foreach ($pdo->query('SELECT brand_img FROM "brands"') as $r) {
+                $addFile('uploads/brand_image', $r['brand_img'] ?? '');
+            }
+        }
+        if ($hasTable('product_categories')) {
+            foreach ($pdo->query('SELECT categorie_img FROM "product_categories"') as $r) {
+                $addFile('uploads/category_image', $r['categorie_img'] ?? '');
+            }
+        }
+        if ($hasTable('product_variants')) {
+            foreach ($pdo->query('SELECT image FROM "product_variants"') as $r) {
+                $addFile('uploads/family_image', $r['image'] ?? '');
+            }
+        }
+        if ($hasTable('moto_details')) {
+            foreach ($pdo->query('SELECT hero_image, gallery_images, manual_pdf FROM "moto_details"') as $r) {
+                $addFile('uploads/family_image', $r['hero_image'] ?? '');
+                $addFile('uploads/family_image', $r['manual_pdf'] ?? '');
+                $gal = json_decode((string) ($r['gallery_images'] ?? ''), true);
+                if (is_array($gal)) {
+                    foreach ($gal as $g) {
+                        $addFile('uploads/family_image', $g);
+                    }
+                }
+            }
+        }
+
+        $unique = array_values(array_unique(array_filter($paths)));
+        echo json_encode(['success' => true, 'files' => $unique]);
+        exit(0);
+    }
+
     throw new RuntimeException("Unknown command: {$cmd}");
 } catch (\Throwable $e) {
     if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {

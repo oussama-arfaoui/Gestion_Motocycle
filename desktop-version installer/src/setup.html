@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Motonardo Desktop — Configuration Initiale</title>
+    <title>Motonardo Desktop — Connexion</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #0f172a 100%);
+            background: radial-gradient(circle at top, #1e293b 0%, #0f172a 70%);
             color: #f8fafc;
             min-height: 100vh;
             display: flex;
@@ -19,11 +19,11 @@
         .card {
             width: 100%;
             max-width: 480px;
-            background: rgba(15, 23, 42, 0.92);
+            background: rgba(15, 23, 42, 0.94);
             border: 1px solid rgba(255, 115, 0, 0.35);
             border-radius: 20px;
             padding: 32px 30px;
-            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
         }
         .logo-wrap {
             display: flex;
@@ -60,7 +60,9 @@
             color: #cbd5e1;
             margin-bottom: 6px;
         }
-        .field input {
+        .field input[type="url"],
+        .field input[type="email"],
+        .field input[type="password"] {
             width: 100%;
             padding: 11px 14px;
             border-radius: 10px;
@@ -75,6 +77,50 @@
             border-color: #ff7300;
             box-shadow: 0 0 0 3px rgba(255, 115, 0, 0.22);
         }
+        .remember-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 11px 13px;
+            margin: 6px 0 18px;
+            border-radius: 11px;
+            background: rgba(255, 115, 0, 0.08);
+            border: 1px solid rgba(255, 115, 0, 0.25);
+            cursor: pointer;
+            user-select: none;
+        }
+        .remember-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .remember-left input[type="checkbox"] {
+            width: 17px;
+            height: 17px;
+            accent-color: #ff7300;
+            cursor: pointer;
+        }
+        .remember-title {
+            font-size: 13.5px;
+            font-weight: 600;
+            color: #f8fafc;
+        }
+        .remember-sub {
+            font-size: 11.5px;
+            color: #94a3b8;
+            margin-top: 1px;
+        }
+        .remember-badge {
+            font-size: 11px;
+            font-weight: 700;
+            color: #fdba74;
+            background: rgba(255, 115, 0, 0.2);
+            border: 1px solid rgba(255, 115, 0, 0.4);
+            border-radius: 999px;
+            padding: 2px 9px;
+            white-space: nowrap;
+        }
         .btn-primary {
             width: 100%;
             padding: 13px 18px;
@@ -85,7 +131,6 @@
             font-size: 15px;
             font-weight: 700;
             cursor: pointer;
-            margin-top: 6px;
             box-shadow: 0 8px 22px rgba(255, 115, 0, 0.35);
             transition: transform 0.15s, opacity 0.15s;
         }
@@ -106,36 +151,6 @@
             transition: background 0.15s;
         }
         .btn-secondary:hover { background: rgba(255, 255, 255, 0.14); }
-        .hint {
-            margin-top: 14px;
-            font-size: 12px;
-            color: #94a3b8;
-            text-align: center;
-            line-height: 1.5;
-        }
-        .progress-box {
-            display: none;
-            margin-top: 18px;
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            padding: 14px;
-        }
-        .progress-bar-bg {
-            height: 8px;
-            background: #0f172a;
-            border-radius: 999px;
-            overflow: hidden;
-            margin-top: 8px;
-        }
-        .progress-bar-fill {
-            height: 100%;
-            width: 10%;
-            background: linear-gradient(90deg, #ff7300, #f59e0b);
-            border-radius: 999px;
-            transition: width 0.3s ease;
-        }
-        .progress-text { font-size: 12.5px; color: #e2e8f0; font-weight: 600; }
         .error-box {
             display: none;
             margin-top: 14px;
@@ -147,14 +162,142 @@
             font-size: 12.5px;
             line-height: 1.45;
         }
+
+        /* Full branded 3-Step Installation & Sync Progress screen */
+        .sync-screen {
+            display: none;
+            width: 100%;
+            max-width: 500px;
+            text-align: center;
+            padding: 32px 28px;
+            background: rgba(15, 23, 42, 0.94);
+            border: 1px solid rgba(255, 115, 0, 0.35);
+            border-radius: 22px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+        }
+        .sync-logo {
+            width: 74px;
+            height: 74px;
+            object-fit: contain;
+            margin: 0 auto 10px;
+            display: block;
+            animation: pulseLogo 1.6s ease-in-out infinite;
+            filter: drop-shadow(0 8px 22px rgba(255, 115, 0, 0.45));
+        }
+        .steps-list {
+            margin: 20px 0 16px;
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .step-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 14px;
+            border-radius: 12px;
+            background: rgba(30, 41, 59, 0.7);
+            border: 1px solid #334155;
+            transition: border-color 0.25s, background 0.25s;
+        }
+        .step-item.active {
+            border-color: rgba(255, 115, 0, 0.7);
+            background: rgba(255, 115, 0, 0.12);
+        }
+        .step-item.done {
+            border-color: rgba(16, 185, 129, 0.55);
+            background: rgba(16, 185, 129, 0.1);
+        }
+        .step-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .step-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 800;
+            background: #334155;
+            color: #94a3b8;
+            flex-shrink: 0;
+        }
+        .step-item.active .step-icon {
+            background: #ff7300;
+            color: #fff;
+        }
+        .step-item.done .step-icon {
+            background: #10b981;
+            color: #fff;
+        }
+        .step-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: #f8fafc;
+        }
+        .step-sub {
+            font-size: 11px;
+            color: #94a3b8;
+        }
+        .step-badge {
+            font-size: 11px;
+            font-weight: 700;
+            color: #94a3b8;
+            white-space: nowrap;
+        }
+        .step-item.active .step-badge { color: #fdba74; }
+        .step-item.done .step-badge { color: #6ee7b7; }
+        .progress-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 8px;
+            font-size: 12.5px;
+        }
+        .sync-status {
+            font-weight: 600;
+            color: #e2e8f0;
+            text-align: left;
+        }
+        .sync-pct {
+            font-weight: 800;
+            color: #ff7300;
+            font-size: 14px;
+        }
+        .progress-bar-bg {
+            height: 10px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .progress-bar-fill {
+            height: 100%;
+            width: 8%;
+            background: linear-gradient(90deg, #ff7300, #f59e0b);
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        @keyframes pulseLogo {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.06); opacity: 0.9; }
+        }
     </style>
 </head>
 <body>
-    <div class="card">
+    <!-- Step 1: Connection / Login Card -->
+    <div class="card" id="loginCard">
         <div class="logo-wrap">
             <img src="../assets/icon.png" alt="Motonardo">
             <div class="brand-title">MOTO<span>NARDO</span></div>
-            <div class="brand-sub">Connexion au serveur</div>
+            <div class="brand-sub">Connexion à votre espace de gestion</div>
         </div>
 
         <form id="setupForm">
@@ -171,6 +314,17 @@
                 <input type="password" id="password" placeholder="••••••••" required autocomplete="current-password">
             </div>
 
+            <label class="remember-row" for="rememberMe">
+                <div class="remember-left">
+                    <input type="checkbox" id="rememberMe" checked>
+                    <div>
+                        <div class="remember-title">Rester connecté</div>
+                        <div class="remember-sub">Ouvrir directement sans redemander le mot de passe</div>
+                    </div>
+                </div>
+                <span class="remember-badge">30 jours</span>
+            </label>
+
             <button type="submit" class="btn-primary" id="submitBtn">
                 Connecter &amp; Synchroniser
             </button>
@@ -179,14 +333,57 @@
             </button>
         </form>
 
-        <div class="progress-box" id="progressBox">
-            <div class="progress-text" id="progressText">Connexion au serveur...</div>
-            <div class="progress-bar-bg">
-                <div class="progress-bar-fill" id="progressFill"></div>
+        <div class="error-box" id="errorBox"></div>
+    </div>
+
+    <!-- Step 2: 3-Step Installation & Sync Progress Screen (Data -> Images -> 100%) -->
+    <div class="sync-screen" id="syncScreen">
+        <img class="sync-logo" src="../assets/icon.png" alt="Motonardo">
+        <div class="brand-title">MOTO<span>NARDO</span></div>
+        <div class="brand-sub">Installation &amp; Synchronisation initiale</div>
+
+        <div class="steps-list">
+            <div class="step-item active" id="step-data">
+                <div class="step-left">
+                    <div class="step-icon" id="icon-data">1</div>
+                    <div>
+                        <div class="step-title">Données &amp; Base locale</div>
+                        <div class="step-sub">Stock, commandes, factures, finances</div>
+                    </div>
+                </div>
+                <span class="step-badge" id="badge-data">En cours...</span>
+            </div>
+
+            <div class="step-item" id="step-images">
+                <div class="step-left">
+                    <div class="step-icon" id="icon-images">2</div>
+                    <div>
+                        <div class="step-title">Images &amp; Logos</div>
+                        <div class="step-sub">Logos, marques, modèles &amp; avatars</div>
+                    </div>
+                </div>
+                <span class="step-badge" id="badge-images">En attente</span>
+            </div>
+
+            <div class="step-item" id="step-ready">
+                <div class="step-left">
+                    <div class="step-icon" id="icon-ready">3</div>
+                    <div>
+                        <div class="step-title">Finalisation &amp; Démarrage</div>
+                        <div class="step-sub">Serveur local hors-ligne &amp; ouverture</div>
+                    </div>
+                </div>
+                <span class="step-badge" id="badge-ready">En attente</span>
             </div>
         </div>
 
-        <div class="error-box" id="errorBox"></div>
+        <div class="progress-header">
+            <div class="sync-status" id="progressText">Connexion au serveur en ligne...</div>
+            <div class="sync-pct" id="progressPct">10%</div>
+        </div>
+        <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="progressFill"></div>
+        </div>
     </div>
 
     <script>
@@ -198,43 +395,79 @@
             if (state && state.email) {
                 document.getElementById('email').value = state.email;
             }
-            if (state && state.isConfigured) {
+            if (state && typeof state.rememberMe === 'boolean') {
+                document.getElementById('rememberMe').checked = state.rememberMe;
+            }
+            if (state && state.canReturnToApp) {
                 const backBtn = document.getElementById('backToAppBtn');
                 backBtn.style.display = 'block';
                 backBtn.addEventListener('click', () => window.motonardo.backToApp());
             }
         })();
 
+        function updateStepVisuals(step, pct) {
+            const order = ['data', 'images', 'ready'];
+            const activeIdx = Math.max(0, order.indexOf(step || 'data'));
+            order.forEach((key, idx) => {
+                const item = document.getElementById('step-' + key);
+                const icon = document.getElementById('icon-' + key);
+                const badge = document.getElementById('badge-' + key);
+                if (!item) return;
+
+                if (idx < activeIdx || pct >= 100) {
+                    item.className = 'step-item done';
+                    icon.textContent = '✓';
+                    badge.textContent = 'Terminé';
+                } else if (idx === activeIdx) {
+                    item.className = 'step-item active';
+                    icon.textContent = String(idx + 1);
+                    badge.textContent = 'En cours...';
+                } else {
+                    item.className = 'step-item';
+                    icon.textContent = String(idx + 1);
+                    badge.textContent = 'En attente';
+                }
+            });
+        }
+
         window.motonardo.onSetupProgress((data) => {
-            const box = document.getElementById('progressBox');
-            box.style.display = 'block';
+            const pct = Math.min(100, Math.max(5, Number(data.percent || 10)));
+            const step = data.step || (pct < 45 ? 'data' : (pct < 88 ? 'images' : 'ready'));
+            updateStepVisuals(step, pct);
             document.getElementById('progressText').textContent = data.message || 'Synchronisation...';
-            document.getElementById('progressFill').style.width = (data.percent || 20) + '%';
+            document.getElementById('progressFill').style.width = pct + '%';
+            document.getElementById('progressPct').textContent = pct + '%';
         });
 
         document.getElementById('setupForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const btn = document.getElementById('submitBtn');
             const err = document.getElementById('errorBox');
-            const pbox = document.getElementById('progressBox');
+            const loginCard = document.getElementById('loginCard');
+            const syncScreen = document.getElementById('syncScreen');
 
             err.style.display = 'none';
-            pbox.style.display = 'block';
-            document.getElementById('progressText').textContent = 'Connexion au serveur en ligne...';
-            document.getElementById('progressFill').style.width = '15%';
             btn.disabled = true;
-            btn.textContent = 'Configuration en cours...';
+
+            loginCard.style.display = 'none';
+            syncScreen.style.display = 'block';
+            updateStepVisuals('data', 8);
+            document.getElementById('progressText').textContent = 'Connexion au serveur en ligne...';
+            document.getElementById('progressFill').style.width = '8%';
+            document.getElementById('progressPct').textContent = '8%';
 
             const res = await window.motonardo.runSetup({
                 serverUrl: document.getElementById('serverUrl').value.trim(),
                 email: document.getElementById('email').value.trim(),
                 password: document.getElementById('password').value,
+                rememberMe: document.getElementById('rememberMe').checked,
             });
 
             if (!res || !res.success) {
-                err.textContent = (res && res.message) ? res.message : 'Erreur lors de la synchronisation initiale.';
+                syncScreen.style.display = 'none';
+                loginCard.style.display = 'block';
+                err.textContent = (res && res.message) ? res.message : 'Erreur lors de la connexion ou de la synchronisation.';
                 err.style.display = 'block';
-                pbox.style.display = 'none';
                 btn.disabled = false;
                 btn.textContent = 'Réessayer la connexion';
             }

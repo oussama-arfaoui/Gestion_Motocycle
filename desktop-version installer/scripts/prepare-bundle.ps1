@@ -80,7 +80,7 @@ Set-Content -Path (Join-Path $PhpTarget "php.ini") -Value $PhpIni -Encoding ASCI
 Write-Host "[3/5] Copying slimmed Laravel application (excluding unused storefront themes & duplicate files)..."
 $DirsToCopy = @("app", "bootstrap", "config", "database", "Modules", "public", "resources", "routes", "storage", "vendor")
 $ExcludedDirs = @(
-    "logs", "debugbar", "tests", "test", "Tests", "Test", "docs", "doc", "examples", "example", ".git",
+    "logs", "tests", "test", "Tests", "Test", "docs", "doc", "examples", "example", ".git",
     "framework\cache\data", "framework\sessions", "framework\views",
     "theme1", "theme2", "theme3", "theme4", "theme5", "theme6", "theme7", "theme8", "theme9", "theme10",
     "landing_page_image", "public\storage", "public\installer", "public\images", "public\media"
@@ -151,7 +151,7 @@ if ($uri !== '/' && is_file($publicDir . $uri)) {
     return false;
 }
 if (str_starts_with($uri, '/storage/')) {
-    $rel = substr($uri, strlen('/storage/'));
+    $rel = ltrim(substr($uri, strlen('/storage/')), '/');
     $cand = is_file($userStorage . '/' . $rel) ? ($userStorage . '/' . $rel) : ($bundledStorage . '/' . $rel);
     if (is_file($cand)) {
         $ext = strtolower(pathinfo($cand, PATHINFO_EXTENSION));
@@ -162,6 +162,7 @@ if (str_starts_with($uri, '/storage/')) {
             'js' => 'application/javascript', 'woff2' => 'font/woff2', 'ttf' => 'font/ttf',
         ];
         header('Content-Type: ' . ($mimeMap[$ext] ?? 'application/octet-stream'));
+        header('Content-Length: ' . filesize($cand));
         header('Cache-Control: public, max-age=86400');
         readfile($cand);
         return true;
@@ -169,7 +170,8 @@ if (str_starts_with($uri, '/storage/')) {
 }
 require_once $publicDir . '/index.php';
 '@
-Set-Content -Path (Join-Path $LaravelTarget "desktop-router.php") -Value $RouterPhp -Encoding UTF8
+# IMPORTANT: Write WITHOUT UTF-8 BOM so binary images served via readfile() are never corrupted!
+[System.IO.File]::WriteAllText((Join-Path $LaravelTarget "desktop-router.php"), $RouterPhp, [System.Text.UTF8Encoding]::new($false))
 
 $allFiles = Get-ChildItem -Path $BundleDir -Recurse -File -ErrorAction SilentlyContinue
 $totalMB = [math]::Round((($allFiles | Measure-Object Length -Sum).Sum) / 1MB, 2)

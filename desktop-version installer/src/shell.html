@@ -88,7 +88,7 @@
         .btn-sync:hover { background: #ea580c; }
         .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
-        /* Branded splash loader shown behind BrowserView until Laravel finishes loading */
+        /* Branded step-by-step boot splash loader shown until BrowserView is ready */
         .boot-loader {
             height: calc(100vh - 42px);
             display: flex;
@@ -97,27 +97,79 @@
             justify-content: center;
             background: radial-gradient(circle at center, #1e293b 0%, #0f172a 75%);
             color: #e2e8f0;
-            gap: 14px;
+            padding: 24px;
         }
-        .boot-loader img {
-            width: 72px;
-            height: 72px;
+        .boot-card {
+            width: 100%;
+            max-width: 440px;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(255, 115, 0, 0.3);
+            border-radius: 20px;
+            padding: 28px 26px;
+            text-align: center;
+            box-shadow: 0 20px 55px rgba(0, 0, 0, 0.45);
+        }
+        .boot-card img {
+            width: 68px;
+            height: 68px;
             object-fit: contain;
             animation: pulseLogo 1.6s ease-in-out infinite;
             filter: drop-shadow(0 8px 20px rgba(255, 115, 0, 0.4));
+            margin-bottom: 8px;
         }
-        .boot-spinner {
-            width: 30px;
-            height: 30px;
-            border: 3px solid rgba(255, 115, 0, 0.25);
-            border-top-color: #ff7300;
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
-        }
-        .boot-title { font-size: 16px; font-weight: 800; letter-spacing: 0.5px; }
+        .boot-title { font-size: 18px; font-weight: 800; letter-spacing: 0.5px; }
         .boot-title span { color: #ff7300; }
-        .boot-sub { font-size: 12.5px; color: #94a3b8; }
-        @keyframes spin { to { transform: rotate(360deg); } }
+        .boot-steps {
+            margin: 18px 0 14px;
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .boot-step {
+            flex: 1;
+            padding: 8px 6px;
+            border-radius: 10px;
+            background: rgba(30, 41, 59, 0.7);
+            border: 1px solid #334155;
+            font-size: 11px;
+            font-weight: 700;
+            color: #94a3b8;
+            transition: all 0.25s;
+        }
+        .boot-step.active {
+            border-color: rgba(255, 115, 0, 0.7);
+            background: rgba(255, 115, 0, 0.14);
+            color: #fdba74;
+        }
+        .boot-step.done {
+            border-color: rgba(16, 185, 129, 0.55);
+            background: rgba(16, 185, 129, 0.12);
+            color: #6ee7b7;
+        }
+        .boot-meta-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            margin-top: 6px;
+        }
+        .boot-sub { color: #cbd5e1; font-weight: 600; }
+        .boot-pct { color: #ff7300; font-weight: 800; font-size: 13px; }
+        .boot-bar-bg {
+            height: 8px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 999px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .boot-bar-fill {
+            height: 100%;
+            width: 20%;
+            background: linear-gradient(90deg, #ff7300, #f59e0b);
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
         @keyframes pulseLogo {
             0%, 100% { transform: scale(1); opacity: 1; }
             50% { transform: scale(1.06); opacity: 0.88; }
@@ -147,13 +199,45 @@
     </div>
 
     <div class="boot-loader" id="bootLoader">
-        <img src="../assets/icon.png" alt="Motonardo">
-        <div class="boot-title">MOTO<span>NARDO</span></div>
-        <div class="boot-spinner"></div>
-        <div class="boot-sub">Démarrage de votre espace de gestion...</div>
+        <div class="boot-card">
+            <img src="../assets/icon.png" alt="Motonardo">
+            <div class="boot-title">MOTO<span>NARDO</span></div>
+
+            <div class="boot-steps">
+                <div class="boot-step active" id="bstep-data">1. Données</div>
+                <div class="boot-step" id="bstep-images">2. Images</div>
+                <div class="boot-step" id="bstep-ready">3. Prêt (100%)</div>
+            </div>
+
+            <div class="boot-meta-row">
+                <span class="boot-sub" id="bootMsg">Chargement des données locales...</span>
+                <span class="boot-pct" id="bootPct">20%</span>
+            </div>
+            <div class="boot-bar-bg">
+                <div class="boot-bar-fill" id="bootFill"></div>
+            </div>
+        </div>
     </div>
 
     <script>
+        function renderBootProgress(p) {
+            if (!p) return;
+            const pct = Math.min(100, Math.max(5, Number(p.percent || 20)));
+            const step = p.step || (pct < 45 ? 'data' : (pct < 85 ? 'images' : 'ready'));
+            const order = ['data', 'images', 'ready'];
+            const activeIdx = Math.max(0, order.indexOf(step));
+            order.forEach((k, i) => {
+                const el = document.getElementById('bstep-' + k);
+                if (!el) return;
+                if (i < activeIdx || pct >= 100) el.className = 'boot-step done';
+                else if (i === activeIdx) el.className = 'boot-step active';
+                else el.className = 'boot-step';
+            });
+            document.getElementById('bootMsg').textContent = p.message || 'Chargement...';
+            document.getElementById('bootPct').textContent = pct + '%';
+            document.getElementById('bootFill').style.width = pct + '%';
+        }
+
         function renderStatus(s) {
             if (!s) return;
             const pill = document.getElementById('connPill');
@@ -201,6 +285,7 @@
             if (res && res.status) renderStatus(res.status);
         }
 
+        window.motonardo.onBootProgress(renderBootProgress);
         window.motonardo.onSyncStatus(renderStatus);
         window.motonardo.getState().then(renderStatus);
     </script>

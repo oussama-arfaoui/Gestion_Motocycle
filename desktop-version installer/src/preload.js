@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('motonardo', {
     reloadView: () => ipcRenderer.invoke('view:reload'),
     goHome: () => ipcRenderer.invoke('view:home'),
     onSetupProgress: (cb) => ipcRenderer.on('setup:progress', (_e, data) => cb(data)),
+    onBootProgress: (cb) => ipcRenderer.on('boot:progress', (_e, data) => cb(data)),
     onSyncStatus: (cb) => ipcRenderer.on('sync:status', (_e, data) => cb(data)),
 });

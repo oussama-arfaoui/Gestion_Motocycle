@@ -1385,10 +1385,40 @@
     setTimeout(() => { globalSearchInput?.removeAttribute('readonly'); sanitizeSearchInput(); }, 300);
     sanitizeSearchInput();
 
-    // ── Filter state ──
+    // ── Filter & Modal state ──
     let pendingValidatedEditId = null;
     let lastVerifiedPin = null;
-    const editPin = '{{ env("CHASSIS_EDIT_PIN", "1234") }}';
+    let editingOrderId = null;
+    let deletedItemIds = [];
+    const editPin = @json((string) (config('app.chassis_edit_pin') ?: env('CHASSIS_EDIT_PIN', '1234')));
+    const chassisOrdersBaseUrl = @json(url('chassis-orders'));
+
+    function escOrderHtml(s) {
+        return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function fetchOrderJson(id) {
+        const res = await fetch(`${chassisOrdersBaseUrl}/${encodeURIComponent(id)}`, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken
+            }
+        });
+        const raw = await res.text();
+        let data = null;
+        try {
+            data = JSON.parse(raw);
+        } catch (e) {
+            throw new Error(`Réponse invalide du serveur (HTTP ${res.status}). Vérifiez votre session ou videz le cache des routes.`);
+        }
+        if (!res.ok || !data || !data.order) {
+            throw new Error((data && data.message) ? data.message : `Erreur serveur (HTTP ${res.status})`);
+        }
+        return data;
+    }
 
     function parseOrderDate(row) {
         return row.dataset.date ? new Date(row.dataset.date + 'T00:00:00') : null;
@@ -1763,8 +1793,9 @@
         e.preventDefault();
         e.stopPropagation();
         pendingValidatedEditId = btn.dataset.id;
-        console.log('Opening PIN for order', pendingValidatedEditId);
-        const pinModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('pinModal'));
+        const pinModalEl = document.getElementById('pinModal');
+        if (pinModalEl && pinModalEl.parentNode !== document.body) document.body.appendChild(pinModalEl);
+        const pinModal = bootstrap.Modal.getOrCreateInstance(pinModalEl);
         pinModal.show();
         setTimeout(() => document.getElementById('editPinInput')?.focus(), 300);
     });
@@ -1774,11 +1805,12 @@
         if (input.value === editPin) {
             lastVerifiedPin = input.value;
             document.getElementById('pinError').classList.add('d-none');
+            const targetId = pendingValidatedEditId;
+            pendingValidatedEditId = null;
             bootstrap.Modal.getOrCreateInstance(document.getElementById('pinModal')).hide();
             input.value = '';
-            if (pendingValidatedEditId) {
-                openEditModal(pendingValidatedEditId);
-                pendingValidatedEditId = null;
+            if (targetId) {
+                setTimeout(() => openEditModal(targetId), 150);
             }
         } else {
             document.getElementById('pinError').classList.remove('d-none');
@@ -1793,34 +1825,37 @@
 
     function openEditModal(id) {
         editingOrderId = id;
-        const modal = new bootstrap.Modal(document.getElementById('editOrderModal'));
+        const modalEl = document.getElementById('editOrderModal');
+        const bodyEl  = document.getElementById('editOrderBody');
+        if (modalEl && modalEl.parentNode !== document.body) document.body.appendChild(modalEl);
+
+        bodyEl.innerHTML = `<div class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">{{ __('Chargement de la commande...') }}</div></div>`;
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
         modal.show();
 
-        fetch(`/chassis-orders/${editingOrderId}`, {
-            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken }
-        })
-        .then(r => r.json())
+        fetchOrderJson(editingOrderId)
         .then(data => {
             const order = data.order;
             const debt  = data.debt || null;
+            const orderItems = Array.isArray(order.items) ? order.items : [];
             const canEditItemDetails = order.status === 'pending';
             deletedItemIds = [];
 
-            const orderTotalRaw = parseFloat(order.total_price || 0);
-            const orderDiscount = parseFloat(order.discount || 0);
+            const orderTotalRaw = parseFloat(order.total_price || 0) || 0;
+            const orderDiscount = parseFloat(order.discount || 0) || 0;
             const orderNetTotal = Math.max(0, orderTotalRaw - orderDiscount);
-            const initialPaid   = debt ? Math.min(orderNetTotal, Math.max(0, parseFloat(debt.paid_amount || 0))) : orderNetTotal;
+            const initialPaid   = debt ? Math.min(orderNetTotal, Math.max(0, parseFloat(debt.paid_amount || 0) || 0)) : orderNetTotal;
             const initialRem    = Math.max(0, orderNetTotal - initialPaid);
 
             let html = `
                 <div class="row mb-3">
                     <div class="col-md-6">
                         <label class="form-label">{{ __('Nom du client') }}</label>
-                        <input type="text" class="form-control" id="edit_customer_name" value="${order.customer_name || ''}">
+                        <input type="text" class="form-control" id="edit_customer_name" value="${escOrderHtml(order.customer_name || '')}">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label">{{ __('Téléphone') }}</label>
-                        <input type="text" class="form-control" id="edit_customer_phone" value="${order.customer_phone || ''}">
+                        <input type="text" class="form-control" id="edit_customer_phone" value="${escOrderHtml(order.customer_phone || '')}">
                     </div>
                 </div>
                 <div class="row mb-3">
@@ -1835,12 +1870,12 @@
                     </div>
                     <div class="col-md-6">
                         <label class="form-label">{{ __('N° document') }}</label>
-                        <input type="text" class="form-control" id="edit_doc_number" value="${order.doc_number || ''}">
+                        <input type="text" class="form-control" id="edit_doc_number" value="${escOrderHtml(order.doc_number || '')}">
                     </div>
                 </div>
                 <div class="mb-3">
                     <label class="form-label">{{ __('Remise') }}</label>
-                    <input type="number" class="form-control" id="edit_discount" value="${order.discount || 0}" min="0" step="0.01">
+                    <input type="number" class="form-control" id="edit_discount" value="${orderDiscount}" min="0" step="0.01">
                 </div>
 
                 <!-- Paiement & Crédit Client (synchronisé avec "Argent dû par les clients") -->
@@ -1879,7 +1914,7 @@
 
                 <div class="mb-3">
                     <label class="form-label">{{ __('Notes') }}</label>
-                    <textarea class="form-control" id="edit_notes" rows="2">${order.notes || ''}</textarea>
+                    <textarea class="form-control" id="edit_notes" rows="2">${escOrderHtml(order.notes || '')}</textarea>
                 </div>
                 <h6>{{ __('Articles') }}</h6>
                 <table class="table table-bordered" id="editItemsTable">
@@ -1892,10 +1927,10 @@
                         </tr>
                     </thead>
                     <tbody id="editItemsTbody">`;
-            order.items.forEach(item => {
+            orderItems.forEach(item => {
                 html += buildEditItemRow(item, canEditItemDetails);
             });
-            if (!order.items.length) {
+            if (!orderItems.length) {
                 html += `<tr><td colspan="${canEditItemDetails ? 4 : 3}"><small class="text-muted">{{ __('Aucun article. Ajoutez une ligne ci-dessous.') }}</small></td></tr>`;
             }
             html += `</tbody></table>`;
@@ -1904,7 +1939,7 @@
                     <i class="ti ti-plus"></i> {{ __('Ajouter un article') }}
                 </button>`;
             }
-            document.getElementById('editOrderBody').innerHTML = html;
+            bodyEl.innerHTML = html;
 
             // Live bi-directional calculation for Total Net <-> Montant Payé <-> Reste à Payer
             function getCurrentEditNetTotal() {
@@ -1989,93 +2024,121 @@
                 row.remove();
                 recalcFromPaid(true);
             });
+        })
+        .catch(err => {
+            bodyEl.innerHTML = `
+                <div class="alert alert-danger mb-0 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div><i class="ti ti-alert-triangle me-1"></i><strong>{{ __('Impossible de charger la commande') }} :</strong> ${escOrderHtml(err && err.message ? err.message : 'Erreur inconnue')}</div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="openEditModal(${JSON.stringify(id)})">
+                        <i class="ti ti-refresh me-1"></i>{{ __('Réessayer') }}
+                    </button>
+                </div>`;
         });
     }
 
     function buildEditItemRow(item, canEditItemDetails, isNew = false) {
         const itemId = isNew ? ('new-' + Date.now() + Math.floor(Math.random() * 1000)) : item.id;
-        const chassisCell = `<input type="text" class="form-control edit-item-chassis" data-item-id="${itemId}" value="${item.chassis_number || ''}">`;
-        const familyCell = `<input type="text" class="form-control edit-item-family" data-item-id="${itemId}" value="${item.family_name || ''}">`;
+        const chassisCell = `<input type="text" class="form-control edit-item-chassis" data-item-id="${itemId}" value="${escOrderHtml(item.chassis_number || '')}">`;
+        const familyCell = `<input type="text" class="form-control edit-item-family" data-item-id="${itemId}" value="${escOrderHtml(item.family_name || '')}">`;
         const actionCell = canEditItemDetails
             ? `<td><button type="button" class="btn btn-sm btn-outline-danger remove-edit-item-row"><i class="ti ti-trash"></i></button></td>`
             : '';
         return `<tr data-item-id="${itemId}">
             <td>${chassisCell}</td>
             <td>${familyCell}</td>
-            <td><input type="number" class="form-control edit-item-price" data-item-id="${itemId}" value="${item.price || ''}" min="0" step="0.01"></td>
+            <td><input type="number" class="form-control edit-item-price" data-item-id="${itemId}" value="${item.price ?? ''}" min="0" step="0.01"></td>
             ${actionCell}
         </tr>`;
     }
 
-    // View Order
-    document.querySelectorAll('.view-order-btn').forEach(btn => {
-        btn.addEventListener('click', function() {
-            const id = this.dataset.id;
-            const modal = new bootstrap.Modal(document.getElementById('viewOrderModal'));
-            modal.show();
-            
-            fetch(`/chassis-orders/${id}`, {
-                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken }
-            })
-            .then(r => r.json())
-            .then(data => {
-                const order = data.order;
-                const docBadge = order.doc_type
-                    ? `<span class="badge bg-light text-dark border me-1">${order.doc_type}</span>${order.doc_number || ''}`
-                    : '-';
-                let html = `
-                    <div class="row mb-3">
-                        <div class="col-md-6">
-                            <strong>{{ __('N° Commande') }}:</strong> ${order.order_number}<br>
-                            <strong>{{ __('Client') }}:</strong> ${order.customer_name || '-'}<br>
-                            <strong>{{ __('Téléphone') }}:</strong> ${order.customer_phone || '-'}<br>
-                            <strong>{{ __('Document') }}:</strong> ${docBadge}
-                        </div>
-                        <div class="col-md-6 text-end">
-                            <strong>{{ __('Statut') }}:</strong>
-                            <span class="badge bg-${order.status === 'validated' ? 'success' : (order.status === 'rejected' ? 'danger' : 'warning')}">${order.status}</span><br>
-                            <strong>{{ __('Total') }}:</strong> ${parseFloat(order.total_price).toLocaleString()}<br>
-                            <strong>{{ __('Remise') }}:</strong> ${parseFloat(order.discount).toLocaleString()}
-                        </div>
-                    </div>
-                    <table class="table table-bordered">
-                        <thead>
-                            <tr>
-                                <th>{{ __('Marque') }}</th>
-                                <th>{{ __('Modèle') }}</th>
-                                <th>{{ __('Famille') }}</th>
-                                <th>{{ __('N° Châssis') }}</th>
-                                <th>{{ __('Emplacement') }}</th>
-                                <th>{{ __('Prix') }}</th>
-                            </tr>
-                        </thead>
-                        <tbody>`;
-                order.items.forEach(item => {
-                    html += `<tr>
-                        <td>${item.brand_name || '-'}</td>
-                        <td>${item.model_name || '-'}</td>
-                        <td>${item.family_name || '-'}</td>
-                        <td><span class="badge bg-info">${item.chassis_number}</span></td>
-                        <td>${item.location || '-'}</td>
-                        <td>${parseFloat(item.price).toLocaleString()}</td>
-                    </tr>`;
-                });
-                html += `</tbody></table>`;
-                if (order.notes) {
-                    html += `<div class="mt-2"><strong>{{ __('Notes') }}:</strong> ${order.notes}</div>`;
-                }
-                document.getElementById('viewOrderBody').innerHTML = html;
-            });
-        });
-    });
+    function openViewOrderModal(id) {
+        const modalEl = document.getElementById('viewOrderModal');
+        const bodyEl  = document.getElementById('viewOrderBody');
+        if (modalEl && modalEl.parentNode !== document.body) document.body.appendChild(modalEl);
 
-    // Edit Order
-    let editingOrderId = null;
-    let deletedItemIds = [];
-    document.querySelectorAll('.edit-order-btn').forEach(btn => {
-        btn.addEventListener('click', function() {
-            openEditModal(this.dataset.id);
+        bodyEl.innerHTML = `<div class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">{{ __('Chargement des détails...') }}</div></div>`;
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        modal.show();
+
+        fetchOrderJson(id)
+        .then(data => {
+            const order = data.order;
+            const debt  = data.debt || null;
+            const orderItems = Array.isArray(order.items) ? order.items : [];
+            const docBadge = order.doc_type
+                ? `<span class="badge bg-light text-dark border me-1">${escOrderHtml(order.doc_type)}</span>${escOrderHtml(order.doc_number || '')}`
+                : '-';
+            const totalNum = parseFloat(order.total_price || 0) || 0;
+            const discNum  = parseFloat(order.discount || 0) || 0;
+
+            let html = `
+                <div class="row mb-3">
+                    <div class="col-md-6">
+                        <strong>{{ __('N° Commande') }}:</strong> ${escOrderHtml(order.order_number || '-')}<br>
+                        <strong>{{ __('Client') }}:</strong> ${escOrderHtml(order.customer_name || '-')}<br>
+                        <strong>{{ __('Téléphone') }}:</strong> ${escOrderHtml(order.customer_phone || '-')}<br>
+                        <strong>{{ __('Document') }}:</strong> ${docBadge}
+                    </div>
+                    <div class="col-md-6 text-end">
+                        <strong>{{ __('Statut') }}:</strong>
+                        <span class="badge bg-${order.status === 'validated' ? 'success' : (order.status === 'rejected' ? 'danger' : 'warning')}">${escOrderHtml(order.status || '')}</span><br>
+                        <strong>{{ __('Total') }}:</strong> ${totalNum.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD<br>
+                        <strong>{{ __('Remise') }}:</strong> ${discNum.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD
+                        ${debt && parseFloat(debt.remaining_amount || 0) > 0 ? `<br><span class="badge bg-danger mt-1">{{ __('Reste dû') }} : ${(parseFloat(debt.remaining_amount) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD</span>` : ''}
+                    </div>
+                </div>
+                <table class="table table-bordered">
+                    <thead>
+                        <tr>
+                            <th>{{ __('Marque') }}</th>
+                            <th>{{ __('Modèle') }}</th>
+                            <th>{{ __('Famille') }}</th>
+                            <th>{{ __('N° Châssis') }}</th>
+                            <th>{{ __('Emplacement') }}</th>
+                            <th>{{ __('Prix') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>`;
+            orderItems.forEach(item => {
+                html += `<tr>
+                    <td>${escOrderHtml(item.brand_name || '-')}</td>
+                    <td>${escOrderHtml(item.model_name || '-')}</td>
+                    <td>${escOrderHtml(item.family_name || '-')}</td>
+                    <td><span class="badge bg-info">${escOrderHtml(item.chassis_number || '-')}</span></td>
+                    <td>${escOrderHtml(item.location || '-')}</td>
+                    <td>${(parseFloat(item.price || 0) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                </tr>`;
+            });
+            html += `</tbody></table>`;
+            if (order.notes) {
+                html += `<div class="mt-2"><strong>{{ __('Notes') }}:</strong> ${escOrderHtml(order.notes)}</div>`;
+            }
+            bodyEl.innerHTML = html;
+        })
+        .catch(err => {
+            bodyEl.innerHTML = `
+                <div class="alert alert-danger mb-0 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div><i class="ti ti-alert-triangle me-1"></i><strong>{{ __('Impossible de charger les détails') }} :</strong> ${escOrderHtml(err && err.message ? err.message : 'Erreur inconnue')}</div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="openViewOrderModal(${JSON.stringify(id)})">
+                        <i class="ti ti-refresh me-1"></i>{{ __('Réessayer') }}
+                    </button>
+                </div>`;
         });
+    }
+
+    // View Order & Edit Pending Order (delegated on #orders-table for full reliability)
+    document.querySelector('#orders-table')?.addEventListener('click', function(e) {
+        const viewBtn = e.target.closest('.view-order-btn');
+        if (viewBtn) {
+            e.preventDefault();
+            openViewOrderModal(viewBtn.dataset.id);
+            return;
+        }
+        const editBtn = e.target.closest('.edit-order-btn');
+        if (editBtn) {
+            e.preventDefault();
+            openEditModal(editBtn.dataset.id);
+        }
     });
 
     document.getElementById('saveOrderEdit').addEventListener('click', function() {
@@ -2100,11 +2163,13 @@
             items.push(itemData);
         });
 
-        fetch(`/chassis-orders/${editingOrderId}`, {
+        fetch(`${chassisOrdersBaseUrl}/${encodeURIComponent(editingOrderId)}`, {
             method: 'PUT',
+            credentials: 'same-origin',
             headers: {
                 'Content-Type': 'application/json',
                 'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
                 'X-CSRF-TOKEN': csrfToken
             },
             body: JSON.stringify({
@@ -2123,13 +2188,16 @@
         .then(r => r.json())
         .then(data => {
             if (data.success) {
-                bootstrap.Modal.getInstance(document.getElementById('editOrderModal')).hide();
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('editOrderModal')).hide();
                 show_toastr('Success', data.message, 'success');
                 loadChassisDebtSummary();
                 setTimeout(() => location.reload(), 900);
             } else {
-                show_toastr('Error', data.message, 'error');
+                show_toastr('Error', data.message || '{{ __("Erreur lors de la sauvegarde") }}', 'error');
             }
+        })
+        .catch(() => {
+            show_toastr('Error', '{{ __("Erreur réseau lors de la sauvegarde.") }}', 'error');
         });
     });
 

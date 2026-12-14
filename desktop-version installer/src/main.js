@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, ipcMain, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, Menu, dialog, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -18,6 +18,19 @@ let phpProcess = null;
 let localPort = null;
 let syncTimer = null;
 let isSyncing = false;
+let unlockedThisRun = false;
+
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+function isConfigured(cfg) {
+    return !!(cfg && cfg.serverUrl && cfg.token && fs.existsSync(getDbPath()));
+}
+
+function isRememberedSessionValid(cfg) {
+    if (!isConfigured(cfg)) return false;
+    if (cfg.rememberMe !== true) return false;
+    return Number(cfg.rememberUntil || 0) > Date.now();
+}
 
 let syncState = {
     online: false,
@@ -173,6 +186,7 @@ function buildDesktopPhpEnv(port, cfg) {
         APP_ENV: 'local',
         APP_KEY: appKey,
         APP_DEBUG: 'false',
+        DEBUGBAR_ENABLED: 'false',
         APP_URL: `http://127.0.0.1:${port}`,
         LOG_CHANNEL: 'single',
         LOG_LEVEL: 'error',
@@ -185,8 +199,8 @@ function buildDesktopPhpEnv(port, cfg) {
         FILESYSTEM_DISK: 'local',
         QUEUE_CONNECTION: 'sync',
         SESSION_DRIVER: 'file',
-        SESSION_LIFETIME: '43200',
-        SESSION_EXPIRE_ON_CLOSE: 'false',
+        SESSION_LIFETIME: cfg.rememberMe ? '43200' : '120',
+        SESSION_EXPIRE_ON_CLOSE: cfg.rememberMe ? 'false' : 'true',
         CHASSIS_EDIT_PIN: '1234',
         MOTONARDO_STORAGE_PATH: storageRoot,
         VIEW_COMPILED_PATH: path.join(storageRoot, 'framework', 'views'),
@@ -365,12 +379,12 @@ async function runBidirectionalSync(force = false) {
     return { success: true, status: syncState };
 }
 
-function startAutoSyncLoop() {
+function startAutoSyncLoop(delayFirstMs = 8000) {
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(() => {
         runBidirectionalSync(false);
     }, 20000);
-    setTimeout(() => runBidirectionalSync(true), 2500);
+    setTimeout(() => runBidirectionalSync(false), delayFirstMs);
 }
 
 // ── Window & Embedded App View Management ──
@@ -387,12 +401,186 @@ function detachAppView() {
     appView = null;
 }
 
-async function openMainAppShell(cfg) {
-    // Show the topbar + branded splash loader immediately so user never sees a blank screen
+// Fast headless local Laravel login so BrowserView opens /dashboard directly (no slow double page load)
+async function performLocalAutoLogin(port, { email, password, rememberMe }) {
+    const baseUrl = `http://127.0.0.1:${port}`;
+    try {
+        await session.defaultSession.clearStorageData({ storages: ['cookies'] });
+    } catch (e) {}
+
+    const getSetCookies = (res) => {
+        if (typeof res.headers.getSetCookie === 'function') {
+            return res.headers.getSetCookie();
+        }
+        const single = res.headers.get('set-cookie');
+        return single ? [single] : [];
+    };
+
+    const parseCookieHeader = (setCookies) => {
+        const map = {};
+        for (const sc of setCookies) {
+            const first = String(sc).split(';')[0];
+            const eq = first.indexOf('=');
+            if (eq > 0) {
+                map[first.slice(0, eq).trim()] = first.slice(eq + 1).trim();
+            }
+        }
+        return map;
+    };
+
+    try {
+        // 1. Fetch /login HTML only (no CSS/JS/fonts!) to get CSRF _token + initial session cookie
+        const r1 = await fetch(`${baseUrl}/login`, { redirect: 'manual' });
+        const html = await r1.text();
+        const c1 = parseCookieHeader(getSetCookies(r1));
+        const m = html.match(/name=["']_token["'][^>]*value=["']([^"']+)["']/i)
+            || html.match(/value=["']([^"']+)["'][^>]*name=["']_token["']/i)
+            || html.match(/meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']/i);
+        if (!m || !m[1]) return false;
+
+        const form = new URLSearchParams();
+        form.set('_token', m[1]);
+        form.set('email', email);
+        form.set('password', password);
+        if (rememberMe) {
+            form.set('remember', '1');
+        }
+
+        const cookieStr = Object.entries(c1).map(([k, v]) => `${k}=${v}`).join('; ');
+        const r2 = await fetch(`${baseUrl}/login`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Cookie': cookieStr,
+                'Origin': baseUrl,
+                'Referer': `${baseUrl}/login`,
+            },
+            body: form.toString(),
+        });
+
+        // 2. Inject resulting Laravel session & remember cookies into Electron defaultSession
+        const allCookies = { ...c1, ...parseCookieHeader(getSetCookies(r2)) };
+        const expSec = rememberMe ? Math.floor((Date.now() + THIRTY_DAYS_MS) / 1000) : undefined;
+        for (const [name, value] of Object.entries(allCookies)) {
+            const cookieObj = { url: baseUrl, name, value, path: '/' };
+            if (expSec) cookieObj.expirationDate = expSec;
+            try {
+                await session.defaultSession.cookies.set(cookieObj);
+            } catch (e) {}
+        }
+        return r2.status === 302 || r2.status === 303 || r2.ok;
+    } catch (e) {
+        return false;
+    }
+}
+
+// ── Download referenced logos, avatars, brand/model/family photos into local storage for 100% offline use ──
+async function syncPlatformMedia(baseUrl, onProgress = null, onlyMissing = false) {
+    const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+    if (!cleanBase || !fs.existsSync(getDbPath())) return { total: 0, downloaded: 0 };
+
+    const storageRoot = ensureWritableStorage();
+    let files = [];
+    try {
+        const res = await runBridge(['list-media', getDbPath()]);
+        files = Array.isArray(res && res.files) ? res.files : [];
+    } catch (e) {
+        files = [
+            'uploads/logo/logo-dark.png',
+            'uploads/logo/logo-light.png',
+            'uploads/logo/favicon.png',
+            'uploads/profile/avatar.png',
+        ];
+    }
+
+    const total = files.length;
+    if (total === 0) return { total: 0, downloaded: 0 };
+
+    let done = 0;
+    let downloaded = 0;
+    const concurrency = 6;
+
+    const downloadOne = async (relPath) => {
+        const safeRel = String(relPath || '').replace(/^\/+/, '');
+        if (!safeRel || safeRel.includes('..')) {
+            done++;
+            return;
+        }
+        const destPath = path.join(storageRoot, ...safeRel.split('/'));
+        if (onlyMissing && fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
+            done++;
+            return;
+        }
+
+        try {
+            const encodedPath = safeRel.split('/').map(encodeURIComponent).join('/');
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+                const resp = await fetch(`${cleanBase}/storage/${encodedPath}`, { signal: controller.signal });
+                if (resp.ok) {
+                    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+                    if (!ctype.includes('text/html')) {
+                        const buf = Buffer.from(await resp.arrayBuffer());
+                        if (buf.length > 0) {
+                            fs.mkdirSync(path.dirname(destPath), { recursive: true });
+                            fs.writeFileSync(destPath, buf);
+                            downloaded++;
+                        }
+                    }
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+        } catch (e) {
+            // Skip missing/unreachable optional image cleanly
+        } finally {
+            done++;
+            if (onProgress) onProgress(done, total, downloaded);
+        }
+    };
+
+    for (let i = 0; i < files.length; i += concurrency) {
+        const batch = files.slice(i, i + concurrency);
+        await Promise.all(batch.map(downloadOne));
+    }
+    return { total, downloaded };
+}
+
+function sendBootProgress(step, percent, message) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('boot:progress', { step, percent, message });
+    }
+}
+
+async function openMainAppShell(cfg, autoLogin = null) {
+    // Show the topbar + branded step-by-step splash loader immediately so user never sees a blank screen
     detachAppView();
     await mainWindow.loadFile(path.join(__dirname, 'shell.html'));
+    sendBootProgress('data', 25, 'Démarrage du serveur local & base SQLite...');
 
+    if (autoLogin) {
+        // Restart local PHP so SESSION_LIFETIME / SESSION_EXPIRE_ON_CLOSE matches user's 30-day choice
+        stopLocalPhpServer();
+    }
     const port = await startLocalPhpServer(cfg);
+
+    sendBootProgress('images', 60, 'Vérification des images & ressources locales...');
+    if (!autoLogin && cfg.serverUrl) {
+        // Download any missing images silently on returning launch (capped at 2.5s so launch stays snappy)
+        await Promise.race([
+            syncPlatformMedia(cfg.serverUrl, null, true),
+            new Promise((r) => setTimeout(r, 2500)),
+        ]);
+    }
+
+    if (autoLogin && autoLogin.email && autoLogin.password) {
+        sendBootProgress('ready', 82, 'Connexion automatique à votre compte...');
+        await performLocalAutoLogin(port, autoLogin);
+    }
+
+    sendBootProgress('ready', 92, 'Ouverture du tableau de bord...');
 
     appView = new BrowserView({
         webPreferences: {
@@ -401,17 +589,15 @@ async function openMainAppShell(cfg) {
         },
     });
 
-    // Attach BrowserView only once the first page finishes rendering (seamless transition from splash loader)
+    // Attach BrowserView immediately on dom-ready so user never waits for slow external fonts/assets
     let attached = false;
     const attachNow = () => {
         if (attached || !mainWindow || mainWindow.isDestroyed() || !appView) return;
         attached = true;
+        sendBootProgress('ready', 100, 'Prêt (100%)');
         mainWindow.setBrowserView(appView);
         resizeAppView();
     };
-    appView.webContents.once('did-finish-load', attachNow);
-    appView.webContents.once('did-fail-load', attachNow);
-    setTimeout(attachNow, 5000);
 
     // Open target="_blank" (e.g. invoices / storefront) cleanly in a new Electron window
     appView.webContents.setWindowOpenHandler(({ url }) => {
@@ -430,14 +616,21 @@ async function openMainAppShell(cfg) {
         return { action: 'deny' };
     });
 
-    // Open /dashboard directly (keeps user logged in across restarts; redirects to /login only if signed out)
+    appView.webContents.once('dom-ready', attachNow);
+    appView.webContents.once('did-finish-load', attachNow);
+    appView.webContents.once('did-fail-load', attachNow);
+    setTimeout(attachNow, 3000);
+
+    // Open /dashboard directly (already authenticated via performLocalAutoLogin or 30-day cookie)
     appView.webContents.loadURL(`http://127.0.0.1:${port}/dashboard`);
 
+    unlockedThisRun = true;
     syncState.serverUrl = cfg.serverUrl;
     syncState.email = cfg.email || '';
     syncState.lastSyncAt = cfg.lastSyncAt || null;
     broadcastSyncStatus();
-    startAutoSyncLoop();
+    // Wait longer before first background sync if we just finished a fresh bootstrap
+    startAutoSyncLoop(autoLogin ? 25000 : 8000);
 }
 
 async function openSetupWizard() {
@@ -468,9 +661,13 @@ async function createMainWindow() {
 
     try {
         const cfg = loadConfig();
-        if (cfg.serverUrl && cfg.token && fs.existsSync(getDbPath())) {
+        if (isRememberedSessionValid(cfg)) {
             await openMainAppShell(cfg);
         } else {
+            // Clear stale session cookies if 30-day remember is off or expired, then show Connection page first
+            try {
+                await session.defaultSession.clearStorageData({ storages: ['cookies'] });
+            } catch (e) {}
             await openSetupWizard();
         }
     } catch (err) {
@@ -487,14 +684,16 @@ ipcMain.handle('app:get-state', () => {
         serverUrl: cfg.serverUrl || syncState.serverUrl,
         email: cfg.email || '',
         lastSyncAt: cfg.lastSyncAt || syncState.lastSyncAt,
-        isConfigured: !!(cfg.serverUrl && cfg.token && fs.existsSync(getDbPath())),
+        rememberMe: cfg.rememberMe !== false,
+        isConfigured: isConfigured(cfg),
+        canReturnToApp: unlockedThisRun && isConfigured(cfg),
     };
 });
 
-ipcMain.handle('setup:run', async (_e, { serverUrl, email, password }) => {
-    const sendProgress = (percent, message) => {
+ipcMain.handle('setup:run', async (_e, { serverUrl, email, password, rememberMe = true }) => {
+    const sendProgress = (step, percent, message) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('setup:progress', { percent, message });
+            mainWindow.webContents.send('setup:progress', { step, percent, message });
         }
     };
 
@@ -504,26 +703,60 @@ ipcMain.handle('setup:run', async (_e, { serverUrl, email, password }) => {
             return { success: false, message: 'URL invalide. Exemple : https://gestion.mobi-nardo.com' };
         }
 
-        // Step 1: Authenticate against online server
-        sendProgress(20, 'Authentification sur ' + cleanUrl + ' ...');
-        const loginRes = await fetchJson(`${cleanUrl}/api/desktop-sync/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({ email, password }),
-        }, 20000);
+        const existingCfg = loadConfig();
+        const remember = !!rememberMe;
+
+        // Step 1: Data — Authenticate against online server (with offline fallback if DB already synced)
+        sendProgress('data', 12, 'Authentification sur ' + cleanUrl + ' ...');
+        let loginRes = null;
+        let networkError = null;
+        try {
+            loginRes = await fetchJson(`${cleanUrl}/api/desktop-sync/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ email, password }),
+            }, 20000);
+        } catch (netErr) {
+            networkError = netErr;
+        }
+
+        if (networkError && isConfigured(existingCfg)) {
+            // Offline login against existing local SQLite database
+            sendProgress('data', 45, 'Mode hors-ligne détecté — vérification locale...');
+            const localCheck = await runBridge(['verify-login', getDbPath(), email, password]);
+            if (!localCheck || !localCheck.success) {
+                return {
+                    success: false,
+                    message: (localCheck && localCheck.message) || 'Hors-ligne : email ou mot de passe incorrect.',
+                };
+            }
+            existingCfg.email = email;
+            existingCfg.rememberMe = remember;
+            existingCfg.rememberUntil = remember ? (Date.now() + THIRTY_DAYS_MS) : null;
+            saveConfig(existingCfg);
+
+            sendProgress('images', 80, 'Utilisation des images locales enregistrées...');
+            sendProgress('ready', 95, 'Ouverture de votre espace en mode hors-ligne...');
+            await openMainAppShell(existingCfg, { email, password, rememberMe: remember });
+            return { success: true };
+        }
+
+        if (networkError) {
+            throw networkError;
+        }
 
         if (!loginRes.ok || !loginRes.data || !loginRes.data.success) {
             return {
                 success: false,
                 message: (loginRes.data && loginRes.data.message)
-                    || `Impossible de se connecter (${loginRes.status}). Vérifiez que l'API desktop-sync est déployée sur ${cleanUrl} et que vos identifiants sont corrects.`,
+                    || `Impossible de se connecter (${loginRes.status}). Vérifiez l'URL ${cleanUrl} et vos identifiants.`,
             };
         }
 
         const token = loginRes.data.token;
 
-        // Step 2: Download full database snapshot from online server
-        sendProgress(50, 'Téléchargement des données en ligne (stock, commandes, factures, finances)...');
+        // Step 1b: Download full database snapshot from online server
+        sendProgress('data', 28, 'Téléchargement des données (stock, commandes, factures, finances)...');
         const bootRes = await fetchJson(`${cleanUrl}/api/desktop-sync/bootstrap`, {
             method: 'GET',
             headers: {
@@ -539,8 +772,8 @@ ipcMain.handle('setup:run', async (_e, { serverUrl, email, password }) => {
             };
         }
 
-        // Step 3: Build local SQLite database & install offline sync triggers
-        sendProgress(78, `Importation locale (${bootRes.data.total_rows || 0} lignes dans ${bootRes.data.table_count || 0} tables)...`);
+        // Step 1c: Build local SQLite database & install offline sync triggers
+        sendProgress('data', 42, `Importation locale (${bootRes.data.total_rows || 0} lignes dans ${bootRes.data.table_count || 0} tables)...`);
         const tmpBoot = path.join(getDataDir(), 'bootstrap.json');
         fs.writeFileSync(tmpBoot, JSON.stringify(bootRes.data), 'utf8');
         const imported = await runBridge(['bootstrap', getDbPath(), tmpBoot]);
@@ -550,12 +783,23 @@ ipcMain.handle('setup:run', async (_e, { serverUrl, email, password }) => {
         cfg.serverUrl = cleanUrl;
         cfg.email = email;
         cfg.token = token;
+        cfg.rememberMe = remember;
+        cfg.rememberUntil = remember ? (Date.now() + THIRTY_DAYS_MS) : null;
         cfg.lastSyncAt = imported.server_time || bootRes.data.server_time || new Date().toISOString();
         saveConfig(cfg);
 
-        // Step 4: Launch embedded local PHP server + app shell
-        sendProgress(94, 'Démarrage de Motonardo en mode hors-ligne...');
-        await openMainAppShell(cfg);
+        // Step 2: Download all platform images & logos for 100% offline display
+        sendProgress('images', 48, 'Téléchargement des logos et images...');
+        const mediaStats = await syncPlatformMedia(cleanUrl, (done, total) => {
+            const pct = Math.min(88, Math.round(48 + (done / Math.max(1, total)) * 40));
+            sendProgress('images', pct, `Téléchargement des images (${done} / ${total})...`);
+        }, false);
+
+        // Step 3: Finalize -> 100% & open embedded local app
+        sendProgress('ready', 94, `Images prêtes (${mediaStats.downloaded} synchronisées) — démarrage...`);
+        await new Promise((r) => setTimeout(r, 200));
+        sendProgress('ready', 100, 'Installation terminée à 100% ! Ouverture...');
+        await openMainAppShell(cfg, { email, password, rememberMe: remember });
         return { success: true };
     } catch (err) {
         return {

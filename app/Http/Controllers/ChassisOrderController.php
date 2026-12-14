@@ -87,21 +87,46 @@ class ChassisOrderController extends Controller
 
     private function findLinkedCustomerDebt(ChassisOrder $order): ?\App\Models\CustomerDebt
     {
-        $ordNum = trim((string) ($order->order_number ?? ''));
-        if ($ordNum === '') {
+        try {
+            $ordNum = trim((string) ($order->order_number ?? ''));
+            if ($ordNum === '') {
+                return null;
+            }
+            return \App\Models\CustomerDebt::where('store_id', $order->store_id)
+                ->where('order_info', 'like', '%' . $ordNum . '%')
+                ->orderBy('id', 'desc')
+                ->first();
+        } catch (\Throwable $e) {
             return null;
         }
-        return \App\Models\CustomerDebt::where('store_id', $order->store_id)
-            ->where('order_info', 'like', '%' . $ordNum . '%')
-            ->orderBy('id', 'desc')
-            ->first();
     }
 
     public function show($id)
     {
-        $order = ChassisOrder::with('items')->findOrFail($id);
-        $debt  = $this->findLinkedCustomerDebt($order);
-        return response()->json(['order' => $order, 'debt' => $debt]);
+        try {
+            $order = ChassisOrder::with('items')->find($id);
+            if (!$order) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('Commande introuvable.'),
+                ], 404);
+            }
+
+            // Exclude potentially large base64 signature blobs from View/Edit JSON payload
+            $order->makeHidden(['signature']);
+            $debt = $this->findLinkedCustomerDebt($order);
+
+            return response()->json([
+                'success' => true,
+                'order'   => $order,
+                'debt'    => $debt,
+            ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => __('Erreur lors du chargement de la commande : ') . $e->getMessage(),
+            ], 500, [], JSON_INVALID_UTF8_SUBSTITUTE);
+        }
     }
 
     /**
@@ -350,7 +375,7 @@ class ChassisOrderController extends Controller
         // Validated orders can only be edited with the configured PIN.
         if ($order->status !== 'pending') {
             $pin = $request->input('pin');
-            $expectedPin = env('CHASSIS_EDIT_PIN', '1234');
+            $expectedPin = config('app.chassis_edit_pin') ?: env('CHASSIS_EDIT_PIN', '1234');
             if (empty($pin) || (string)$pin !== (string)$expectedPin) {
                 return response()->json([
                     'success' => false,
@@ -464,12 +489,14 @@ class ChassisOrderController extends Controller
 
             DB::commit();
 
+            $freshOrder->makeHidden(['signature']);
+
             return response()->json([
                 'success' => true,
                 'message' => __('Commande mise à jour avec succès'),
                 'order' => $freshOrder,
                 'debt' => $syncedDebt,
-            ]);
+            ], 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json([
