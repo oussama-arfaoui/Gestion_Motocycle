@@ -558,6 +558,28 @@ class DashboardController extends Controller
         return redirect()->back();
     }
 
+    /**
+     * Download the Windows Desktop installer (Motonardo-Setup.exe).
+     */
+    public function downloadDesktopInstaller()
+    {
+        $candidates = [
+            base_path('desktop-version installer/Motonardo-Setup.exe'),
+            base_path('desktop-version installer/dist/Motonardo-Setup.exe'),
+            public_path('desktop-version installer/Motonardo-Setup.exe'),
+            public_path('desktop-version installer/dist/Motonardo-Setup.exe'),
+            public_path('downloads/Motonardo-Setup.exe'),
+        ];
 
+        foreach ($candidates as $filePath) {
+            if (is_file($filePath) && is_readable($filePath)) {
+                return response()->download($filePath, 'Motonardo-Setup.exe', [
+                    'Content-Type' => 'application/octet-stream',
+                ]);
+            }
+        }
+
+        return redirect()->back()->with('error', __('Desktop installer file not found on the server.'));
+    }
 
 }

@@ -241,6 +241,11 @@
                     role="tab" aria-controls="pills-chatgpt-tab"
                     aria-selected="false">{{ __('Chat GPT Settings') }}</a>
             </li>
+            <li class="nav-item col-xxl-2 col-xl-3 col-md-4 col-sm-6  col-12 text-center">
+                <a class="nav-link border border-primary common-radius" id="pills-photo-compress-tab" data-bs-toggle="pill" href="#pills-photo-compress"
+                    role="tab" aria-controls="pills-photo-compress"
+                    aria-selected="false"><i class="ti ti-photo-check me-1"></i>{{ __('Compress All Photos') }}</a>
+            </li>
         @else
             <li class="nav-item col-xxl-2 col-xl-3 col-md-4 col-sm-6  col-12 text-center">
                 <a class="nav-link active border border-primary common-radius" id="pills-brand_setting-tab" data-bs-toggle="pill" href="#pills-brand-setting"
@@ -289,6 +294,11 @@
                 <a class="nav-link  border border-primary common-radius" id="pills-webhook_setting-tab" data-bs-toggle="pill" href="#webhook_settings"
                     role="tab" aria-controls="webhook_settings"
                     aria-selected="false">{{ __('Webhook Settings') }}</a>
+            </li>
+            <li class="nav-item col-xxl-2 col-xl-3 col-md-4 col-sm-6  col-12 text-center">
+                <a class="nav-link border border-primary common-radius" id="pills-photo-compress-tab" data-bs-toggle="pill" href="#pills-photo-compress"
+                    role="tab" aria-controls="pills-photo-compress"
+                    aria-selected="false"><i class="ti ti-photo-check me-1"></i>{{ __('Compress All Photos') }}</a>
             </li>
         @endif
         </ul>
@@ -3434,6 +3444,7 @@
                             </div>
                         </div>
                     </div>
+                    @include('settings.partials.compress_photos')
                 </div>
             @else
                 <div class="tab-content" id="pills-tabContent">
@@ -7229,6 +7240,7 @@
                             </div>
                         </div>
                     </div>
+                    @include('settings.partials.compress_photos')
                 </div>
             @endif
         </div>

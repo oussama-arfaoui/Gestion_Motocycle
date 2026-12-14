@@ -65,6 +65,21 @@
             @endImpersonating
             @auth('web')
                 @if (Auth::user()->type !== 'super admin')
+                    @php
+                        $isRunningDesktop = str_contains(strtolower((string) config('app.name', '')), 'desktop')
+                            || in_array(request()->getHost(), ['127.0.0.1', 'localhost'], true) && (int) request()->getPort() >= 18000;
+                    @endphp
+                    @if (!$isRunningDesktop)
+                        <li class="dropdown dash-h-item drp-language">
+                            <a href="{{ route('desktop.download') }}"
+                               class="dash-head-link arrow-none me-0 cust-btn"
+                               style="background: linear-gradient(135deg, #ff7300 0%, #f59e0b 100%); color: #ffffff !important; border-color: #ff7300;"
+                               data-bs-toggle="tooltip" data-bs-placement="bottom" title="{{ __('Download Desktop Version') }}">
+                                <i class="ti ti-device-desktop-down" style="color:#ffffff !important;"></i>
+                                <span class="hide-mob" style="color:#ffffff !important; font-weight:600;">{{ __('Download Desktop Version') }}</span>
+                            </a>
+                        </li>
+                    @endif
                     @can('Create Store')
                         <li class="dropdown dash-h-item drp-language">
                             <a href="#!" class="dash-head-link dropdown-toggle arrow-none me-0 cust-btn" data-size="lg" data-url="{{ route('store-resource.create') }}"

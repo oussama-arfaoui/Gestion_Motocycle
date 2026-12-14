@@ -158,6 +158,7 @@ Route::any('/store/call_back', [BenefitPaymentController::class, 'storeCall_back
 Route::group(['middleware' => ['verified']], function () {
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard')->middleware(['XSS']);
+    Route::get('/download-desktop-version', [DashboardController::class, 'downloadDesktopInstaller'])->name('desktop.download')->middleware(['auth', 'XSS']);
 
 
     // product category
@@ -254,6 +255,8 @@ Route::group(['middleware' => ['verified']], function () {
         Route::post('test-mail', [SettingController::class, 'testMail'])->name('test.mail');
         Route::post('send-mail', [SettingController::class, 'testSendMail'])->name('test.send.mail');
         Route::get('settings', [SettingController::class, 'index'])->name('settings');
+    Route::get('settings/compress-photos/scan', [SettingController::class, 'scanPlatformPhotos'])->name('settings.compress-photos.scan');
+    Route::post('settings/compress-photos/run', [SettingController::class, 'compressPlatformPhotos'])->name('settings.compress-photos.run');
         Route::post('payment-setting', [SettingController::class, 'savePaymentSettings'])->name('payment.setting');
         Route::post('owner-payment-setting/{slug?}', [SettingController::class, 'saveOwnerPaymentSettings'])->name('owner.payment.setting');
         Route::post('owner-email-setting/{slug?}', [SettingController::class, 'saveOwneremailSettings'])->name('owner.email.setting');

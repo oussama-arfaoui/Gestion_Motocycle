@@ -27,6 +27,8 @@ class DesktopSyncController extends Controller
         'stores',
         'user_stores',
         'settings',
+        'languages',
+        'landing_page_settings',
         'brands',
         'product_categories',
         'product_variants',

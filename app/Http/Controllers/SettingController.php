@@ -2417,4 +2417,232 @@ class SettingController extends Controller
             return redirect()->back()->with('error', __('Permission denied.'));
         }
     }
+
+    // ==================== Platform Photo Compression (High Quality / Fast Load) ====================
+
+    private function canCompressPlatformPhotos(): bool
+    {
+        $user = \Auth::user();
+        return $user && (
+            in_array($user->type, ['super admin', 'Owner', 'admin'], true)
+            || $user->can('Manage Settings')
+        );
+    }
+
+    /**
+     * Recursively collect all unique platform image files (.jpg, .jpeg, .png, .webp).
+     */
+    private function collectPlatformPhotoPaths(): array
+    {
+        $roots = [
+            storage_path('uploads'),
+            public_path('storage/uploads'),
+            public_path('assets/storefront'),
+            public_path('images'),
+        ];
+
+        $allowedExt = ['jpg', 'jpeg', 'png', 'webp'];
+        $seen = [];
+        $files = [];
+
+        foreach ($roots as $root) {
+            if (!is_dir($root)) {
+                continue;
+            }
+            try {
+                $it = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($it as $fileInfo) {
+                    if (!$fileInfo->isFile()) continue;
+                    $ext = strtolower($fileInfo->getExtension());
+                    if (!in_array($ext, $allowedExt, true)) continue;
+                    $real = realpath($fileInfo->getPathname());
+                    if (!$real || isset($seen[$real])) continue;
+                    $size = @filesize($real);
+                    // Skip tiny icons (< 8 KB) to keep favicons/micro-badges untouched
+                    if ($size === false || $size < 8192) continue;
+                    $seen[$real] = true;
+                    $files[] = $real;
+                }
+            } catch (\Throwable $e) {
+                continue;
+            }
+        }
+
+        sort($files);
+        return $files;
+    }
+
+    public function scanPlatformPhotos()
+    {
+        if (!$this->canCompressPlatformPhotos()) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+
+        $files = $this->collectPlatformPhotoPaths();
+        $totalBytes = 0;
+        $heavyFiles = 0;
+
+        foreach ($files as $f) {
+            $sz = (int) (@filesize($f) ?: 0);
+            $totalBytes += $sz;
+            if ($sz > 153600) { // > 150 KB
+                $heavyFiles++;
+            }
+        }
+
+        return response()->json([
+            'success'        => true,
+            'total_files'    => count($files),
+            'total_bytes'    => $totalBytes,
+            'heavy_files'    => $heavyFiles,
+            'gd_enabled'     => extension_loaded('gd'),
+            'webp_supported' => function_exists('imagewebp'),
+        ]);
+    }
+
+    public function compressPlatformPhotos(Request $request)
+    {
+        if (!$this->canCompressPlatformPhotos()) {
+            return response()->json(['success' => false, 'message' => __('Permission denied.')], 403);
+        }
+
+        if (!extension_loaded('gd')) {
+            return response()->json([
+                'success' => false,
+                'message' => __('L\'extension PHP GD n\'est pas activée sur ce serveur.'),
+            ], 500);
+        }
+
+        @set_time_limit(120);
+        @ini_set('memory_limit', '512M');
+
+        $offset  = max(0, (int) $request->input('offset', 0));
+        $limit   = max(1, min(30, (int) $request->input('limit', 12)));
+        $quality = max(72, min(92, (int) $request->input('quality', 82)));
+        $maxDim  = max(1200, min(3000, (int) $request->input('max_dim', 1920)));
+
+        $allFiles = $this->collectPlatformPhotoPaths();
+        $total    = count($allFiles);
+        $batch    = array_slice($allFiles, $offset, $limit);
+
+        $compressed  = 0;
+        $skipped     = 0;
+        $bytesBefore = 0;
+        $bytesAfter  = 0;
+
+        foreach ($batch as $path) {
+            $oldSize = (int) (@filesize($path) ?: 0);
+            $bytesBefore += $oldSize;
+
+            if (!is_writable($path) || $oldSize < 8192) {
+                $bytesAfter += $oldSize;
+                $skipped++;
+                continue;
+            }
+
+            $info = @getimagesize($path);
+            if (!$info || empty($info[0]) || empty($info[1])) {
+                $bytesAfter += $oldSize;
+                $skipped++;
+                continue;
+            }
+
+            [$origW, $origH, $imgType] = $info;
+            $src = null;
+            if ($imgType === IMAGETYPE_JPEG && function_exists('imagecreatefromjpeg')) {
+                $src = @imagecreatefromjpeg($path);
+            } elseif ($imgType === IMAGETYPE_PNG && function_exists('imagecreatefrompng')) {
+                $src = @imagecreatefrompng($path);
+            } elseif ($imgType === IMAGETYPE_WEBP && function_exists('imagecreatefromwebp')) {
+                $src = @imagecreatefromwebp($path);
+            }
+
+            if (!$src) {
+                $bytesAfter += $oldSize;
+                $skipped++;
+                continue;
+            }
+
+            // Respect EXIF orientation on JPEGs so phone photos never rotate sideways
+            if ($imgType === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+                $exif = @exif_read_data($path);
+                $orient = (int) ($exif['Orientation'] ?? 1);
+                if ($orient === 3) {
+                    $rot = @imagerotate($src, 180, 0);
+                    if ($rot) { imagedestroy($src); $src = $rot; }
+                } elseif ($orient === 6) {
+                    $rot = @imagerotate($src, -90, 0);
+                    if ($rot) { imagedestroy($src); $src = $rot; [$origW, $origH] = [$origH, $origW]; }
+                } elseif ($orient === 8) {
+                    $rot = @imagerotate($src, 90, 0);
+                    if ($rot) { imagedestroy($src); $src = $rot; [$origW, $origH] = [$origH, $origW]; }
+                }
+            }
+
+            // High-quality downscale ONLY if image exceeds maxDim (never upscales!)
+            $newW = $origW;
+            $newH = $origH;
+            if ($origW > $maxDim || $origH > $maxDim) {
+                $scale = min($maxDim / $origW, $maxDim / $origH);
+                $newW  = max(1, (int) round($origW * $scale));
+                $newH  = max(1, (int) round($origH * $scale));
+            }
+
+            $dst = imagecreatetruecolor($newW, $newH);
+            if ($imgType === IMAGETYPE_PNG || $imgType === IMAGETYPE_WEBP) {
+                imagealphablending($dst, false);
+                imagesavealpha($dst, true);
+                $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+                imagefilledrectangle($dst, 0, 0, $newW, $newH, $transparent);
+            }
+            imagecopyresampled($dst, $src, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+            imagedestroy($src);
+
+            // Render to memory buffer first — ONLY overwrite if strictly smaller!
+            ob_start();
+            if ($imgType === IMAGETYPE_JPEG) {
+                imageinterlace($dst, true); // Progressive JPEG for faster perceived page load
+                imagejpeg($dst, null, $quality);
+            } elseif ($imgType === IMAGETYPE_PNG) {
+                imagepng($dst, null, 9, PNG_ALL_FILTERS);
+            } elseif ($imgType === IMAGETYPE_WEBP && function_exists('imagewebp')) {
+                imagewebp($dst, null, min(92, $quality + 2));
+            }
+            $buffer = ob_get_clean();
+            imagedestroy($dst);
+
+            $newSize = is_string($buffer) ? strlen($buffer) : 0;
+
+            if ($newSize > 0 && $newSize < $oldSize) {
+                if (@file_put_contents($path, $buffer) !== false) {
+                    $bytesAfter += $newSize;
+                    $compressed++;
+                } else {
+                    $bytesAfter += $oldSize;
+                    $skipped++;
+                }
+            } else {
+                $bytesAfter += $oldSize;
+                $skipped++;
+            }
+        }
+
+        $nextOffset = $offset + count($batch);
+        $done       = $nextOffset >= $total;
+
+        return response()->json([
+            'success'      => true,
+            'processed'    => count($batch),
+            'compressed'   => $compressed,
+            'skipped'      => $skipped,
+            'bytes_before' => $bytesBefore,
+            'bytes_after'  => $bytesAfter,
+            'bytes_saved'  => max(0, $bytesBefore - $bytesAfter),
+            'next_offset'  => $nextOffset,
+            'total'        => $total,
+            'done'         => $done,
+        ]);
+    }
 }
